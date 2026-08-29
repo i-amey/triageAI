@@ -7,8 +7,9 @@ i.e. ESI 1 is most urgent); it never overrides the ML layer downward.
 """
 
 import re
+import os
 import sys
-sys.path.insert(0, "/home/claude/patient_triage_ai")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.schema import PatientRecord, AgeBand
 from engine.thresholds import classify_all_vitals, VitalStatus
 

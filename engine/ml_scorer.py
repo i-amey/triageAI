@@ -7,6 +7,7 @@ distribution, not just a point prediction, so confidence is a first-class
 output rather than an afterthought.
 """
 
+import os
 import sys
 import numpy as np
 from sklearn.ensemble import GradientBoostingClassifier
@@ -14,7 +15,7 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score, classification_report
 
-sys.path.insert(0, "/home/claude/patient_triage_ai")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.synthetic_training_corpus import generate_training_data
 from engine.features import extract_features, FEATURE_NAMES
 from data.schema import PatientRecord

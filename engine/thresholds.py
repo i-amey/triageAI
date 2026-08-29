@@ -10,8 +10,9 @@ response, RR as an underused but highly sensitive elderly-sepsis signal).
 """
 
 from enum import IntEnum
+import os
 import sys
-sys.path.insert(0, "/home/claude/patient_triage_ai")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.schema import Vitals, AgeBand
 
 

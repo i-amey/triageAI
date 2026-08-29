@@ -12,8 +12,9 @@ recommendation. Core design commitments (all directly from the case brief):
      the absence of context is itself a source of uncertainty.
 """
 
+import os
 import sys
-sys.path.insert(0, "/home/claude/patient_triage_ai")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.schema import PatientRecord
 from engine.rules_engine import rules_based_acuity
 from engine.ml_scorer import ml_score

@@ -10,8 +10,9 @@ re-assessment from worsening vitals, captures a clinician override, and
 prints the resulting audit trail.
 """
 
+import os
 import sys
-sys.path.insert(0, "/home/claude/patient_triage_ai")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from data.synthetic_patients import load_patients
 from engine.hybrid_scorer import hybrid_score

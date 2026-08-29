@@ -12,8 +12,9 @@ training -- it is never passed into the decision engine at scoring time.
 """
 
 import datetime
+import os
 import sys
-sys.path.insert(0, "/home/claude/patient_triage_ai")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.schema import PatientRecord, Vitals
 
 BASE_TIME = datetime.datetime(2026, 8, 28, 8, 0, 0)

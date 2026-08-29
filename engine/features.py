@@ -5,8 +5,9 @@ reason independently before being combined, so the hybrid scorer's
 "do rules and ML agree" signal is meaningful rather than circular.
 """
 
+import os
 import sys
-sys.path.insert(0, "/home/claude/patient_triage_ai")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.schema import PatientRecord, AgeBand
 
 FEATURE_NAMES = [

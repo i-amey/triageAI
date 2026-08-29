@@ -11,7 +11,7 @@ import json
 import datetime
 import os
 
-LOG_PATH = "/home/claude/patient_triage_ai/audit_log.jsonl"
+LOG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "audit_log.jsonl")
 
 
 def _now_iso():

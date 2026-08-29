@@ -10,8 +10,9 @@ for their level, or a repeat vital sign comes back worse than intake.
 
 import heapq
 import copy
+import os
 import sys
-sys.path.insert(0, "/home/claude/patient_triage_ai")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from engine.hybrid_scorer import hybrid_score
 from engine import audit
 
