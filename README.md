@@ -106,6 +106,7 @@ patient_triage_ai/
   submission.csv                test.csv patient_id -> predicted triage_acuity, from the model
                                 trained on all 80,000 rows (engine/train_final_submission.py)
   requirements.txt
+  run.bat / run.sh              one-click launcher (venv, deps, train, tests, demo, dashboard)
   LICENSE
 ```
 
@@ -114,6 +115,10 @@ patient_triage_ai/
 ## Setup and run
 
 Python 3.10+ (developed on 3.12). Place the provided `train.csv`, `test.csv`, `patient_history.csv`, `chief_complaints.csv` in `data/` (they are gitignored — ~36 MB).
+
+**Fastest path — one-click launcher.** After the CSVs are in `data/`, double-click **`run.bat`** (Windows) or run **`./run.sh`** (macOS/Linux/Git-Bash). Either script creates the venv if missing, installs dependencies, trains the model if `models/` isn't there yet, runs the test suite and `demo.py`, then launches the dashboard and streams the bus-accident scenario into it — opening your browser at the end. Every step is idempotent, so re-running it just skips whatever's already done (e.g. re-launching after the first run skips venv/install/train and goes straight to tests → demo → dashboard).
+
+Or step by step:
 
 ```bash
 python -m venv .venv

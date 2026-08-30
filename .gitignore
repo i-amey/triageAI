@@ -19,6 +19,11 @@ audit_log.jsonl
 # Live arrival feed -- written by feed_bus_accident.py / the dashboard at runtime
 data/live_feed.jsonl
 
+# run.bat / run.sh output logs (Unix launcher log; Windows launcher redirects if captured)
+run_bat_output.log
+run_bat_error.log
+streamlit.log
+
 # Provided real dataset -- ~36 MB, not version-controlled (place these in data/ manually)
 data/train.csv
 data/test.csv
