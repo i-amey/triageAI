@@ -19,13 +19,9 @@ the same single path the dashboard uses.
 import os
 import sys
 import datetime
-import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from engine.real_ml_pipeline import run as train_real_pipeline, FEATURE_COLUMNS, classify_gcs, MENTAL_STATUS_SEVERITY
-from engine.conformal import resolve_acuity, SET_CONFIDENT
-from engine.real_rules_engine import real_rules_acuity
-from mapie.classification import SplitConformalClassifier
-from engine.queue_surge import simulate_queue, summarize
+from engine.real_scorer import score_real_patient, load_artifacts
+from engine.queue_surge import simulate_queue
 
 BASE_TIME = datetime.datetime(2026, 8, 30, 14, 0, 0)
 
@@ -100,94 +96,42 @@ BUS_ACCIDENT_PATIENTS = [
          note="unrelated walk-in, RLQ abdominal pain, worsening -- possible appendicitis, arrives mid-surge"),
 ]
 
-ALL_HX = [
-    "hx_hypertension", "hx_diabetes_type2", "hx_diabetes_type1", "hx_asthma", "hx_copd",
-    "hx_heart_failure", "hx_atrial_fibrillation", "hx_ckd", "hx_liver_disease", "hx_malignancy",
-    "hx_obesity", "hx_depression", "hx_anxiety", "hx_dementia", "hx_epilepsy",
-    "hx_hypothyroidism", "hx_hyperthyroidism", "hx_hiv", "hx_coagulopathy", "hx_immunosuppressed",
-    "hx_pregnant", "hx_substance_use_disorder", "hx_coronary_artery_disease", "hx_stroke_prior",
-    "hx_peripheral_vascular_disease",
-]
-
-
-def build_feature_row(p):
-    from data.schema import AgeBand
-    band = AgeBand.from_age(p["age"]).value
-    row = {
-        "age": p["age"],
-        "is_pediatric": 1 if band == "pediatric" else 0,
-        "is_adolescent": 1 if band == "adolescent" else 0,
-        "is_geriatric": 1 if band == "geriatric" else 0,
-        "heart_rate": p["heart_rate"],
-        "hr_to_age_ratio": p["heart_rate"] / max(p["age"], 1),
-        "respiratory_rate": p["respiratory_rate"],
-        "systolic_bp": p["systolic_bp"],
-        "diastolic_bp": p["diastolic_bp"],
-        "spo2": p["spo2"],
-        "temperature_c": p["temperature_c"],
-        "gcs_severity": classify_gcs(p["gcs_total"], band),
-        "pain_score_clean": p["pain_score"] if p["pain_score"] is not None else -1,
-        "pain_score_missing": 1 if p["pain_score"] is None else 0,
-        "num_prior_ed_visits_12m": p["num_prior_ed_visits_12m"] if p["has_history"] else -1,
-        "num_prior_admissions_12m": p["num_prior_admissions_12m"] if p["has_history"] else -1,
-        "num_active_medications": p["num_active_medications"] if p["has_history"] else -1,
-        "num_comorbidities": p["num_comorbidities"] if p["has_history"] else -1,
-        "mental_status_severity": MENTAL_STATUS_SEVERITY[p["mental_status_triage"]],
-    }
-    for hx in ALL_HX:
-        row[hx] = p.get(hx, 0) if p["has_history"] else -1
-    return row
-
-
 if __name__ == "__main__":
-    print("training real-data model (reusing engine/real_ml_pipeline.py)...\n")
-    model, mono_model, (X_train, y_train), (X_cal, y_cal), (X_test, y_test) = train_real_pipeline()
+    art = load_artifacts()  # trains + persists to models/ on first run, then loads instantly
+    m = art["metadata"]["metrics"]
+    print(f"real model  --  exact acc {m['exact_accuracy']}  |  within-1 {m['within_one_level_accuracy']}  "
+          f"|  binary-mono {m['binary_high_acuity_accuracy']}")
+    for tgt, cov in m["coverage_table"].items():
+        print(f"  conformal target {tgt}: coverage {cov['empirical_coverage']}  "
+              f"avg_set {cov['avg_set_size']}  empty_set_rate {cov['empty_set_rate']}")
 
     print("\n" + "=" * 70)
-    print("BUS ACCIDENT MASS-CASUALTY SCENARIO")
+    print("BUS ACCIDENT MASS-CASUALTY SCENARIO  (everything via score_real_patient)")
     print("=" * 70)
+    print(f"\n{'ID':14} {'ML':>3} {'set':>13} {'rules':>6} {'final':>6} {'tier':>18} {'SR':>3}  note")
 
-    feat_rows = [build_feature_row(p) for p in BUS_ACCIDENT_PATIENTS]
-    X_scenario = pd.DataFrame(feat_rows)[FEATURE_COLUMNS]
-
-    mapie_clf = SplitConformalClassifier(estimator=model, confidence_level=0.90, prefit=True, conformity_score="lac")
-    mapie_clf.conformalize(X_cal, y_cal)
-    y_pred, y_sets = mapie_clf.predict_set(X_scenario)
-    y_sets = y_sets[:, :, 0]
-    classes = list(model.classes_)
-
+    final_acuities = {}
     uncertain_patients = set()
     senior_review_patients = set()
-    print(f"\n{'ID':14} {'ML':>3} {'set':>13} {'rules':>6} {'final':>6} {'tier':>18} {'SR':>3}  note")
-    final_acuities = {}
-    for i, p in enumerate(BUS_ACCIDENT_PATIENTS):
+    for p in BUS_ACCIDENT_PATIENTS:
         pid = p["patient_id"]
-        set_members = [classes[j] for j in range(len(classes)) if y_sets[i, j]]
-        ml_point = int(y_pred[i])
-        # STEP 3: the deterministic safety floor is the full real-schema rules
-        # engine (GCS<=8 -> ESI 1, anticoag Hx + head-strike -> ESI 2, age-
-        # stratified vitals, ...), not just a bare GCS check.
-        rules = real_rules_acuity(p, note=p["note"])
-        # STEP 2: single resolution path -- min() of ml/set/rules-floor, then
-        # tier-driven one-directional escalation. An EMPTY set is the most
-        # severe tier (escalate + requires_senior_review), never a fallthrough.
-        res = resolve_acuity(ml_point, set_members, safety_floor=rules["acuity"])
-        final_acuities[pid] = res["final_acuity"]
-        if res["set_tier"] != SET_CONFIDENT or res["escalated_for_uncertainty"]:
+        r = score_real_patient(p, note=p["note"], has_history=p.get("has_history"))
+        final_acuities[pid] = r["final_acuity"]
+        if r["set_tier"] != "confident" or r["escalated_for_uncertainty"]:
             uncertain_patients.add(pid)
-        if res["requires_senior_review"]:
+        if r["requires_senior_review"]:
             senior_review_patients.add(pid)
-        print(f"{pid:14} {ml_point:3} {str(set_members) if set_members else 'EMPTY':>13} "
-              f"{rules['acuity']:6} {res['final_acuity']:6} {res['set_tier']:>18} "
-              f"{'YES' if res['requires_senior_review'] else '-':>3}  {p['note'][:34]}")
-        if rules["acuity"] < ml_point:
-            print(f"{'':18}rules floor fired: {rules['reasons'][-1]}")
+        set_str = str(r["prediction_set"]) if r["prediction_set"] else "EMPTY"
+        print(f"{pid:14} {r['ml_point_acuity']:3} {set_str:>13} "
+              f"{r['rules_acuity']:6} {r['final_acuity']:6} {r['set_tier']:>18} "
+              f"{'YES' if r['requires_senior_review'] else '-':>3}  {p['note'][:34]}")
+        if r["rules_floor_fired"]:
+            print(f"{'':18}rules floor fired: {r['rules_reasons'][-1]}")
 
     if senior_review_patients:
-        print(f"\n  mandatory senior review (empty conformal set): {sorted(senior_review_patients)}")
+        print(f"\n  mandatory senior review: {sorted(senior_review_patients)}")
 
-    # build PatientRecord-like objects for the queue simulator (it only
-    # needs patient_id + arrival_time)
+    # lightweight record objects for the queue simulator (patient_id + arrival_time)
     class _Rec:
         def __init__(self, patient_id, arrival_time):
             self.patient_id = patient_id

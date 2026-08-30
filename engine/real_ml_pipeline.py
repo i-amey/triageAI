@@ -71,6 +71,73 @@ def build_features(df: pd.DataFrame, mask_history_frac: float = 0.0, seed: int =
     return X
 
 
+def _num(x):
+    """None / NaN -> None; otherwise the value unchanged (does NOT treat -1 as
+    missing -- only pain_score uses the -1 sentinel in the real data)."""
+    if x is None:
+        return None
+    try:
+        if x != x:  # NaN
+            return None
+    except TypeError:
+        return x
+    return x
+
+
+def row_to_feature_dict(row, has_history=None) -> dict:
+    """One real-schema row (dict or pandas Series) -> {FEATURE_COLUMNS: value},
+    the single-patient equivalent of build_features(). Missing / NaN -> the
+    -1 sentinel (same as build_features' fillna(-1)); pain_score's own -1 is
+    honoured as missing.
+
+    has_history: None -> use the row's values as-is; False -> force hx_* and
+    prior-utilisation features to -1 ("no usable prior history available",
+    Dataset Description Section 23) -- distinct from a confirmed absence of
+    history, which the confidence layer treats differently.
+    """
+    g = row.get if hasattr(row, "get") else (lambda k, d=None: row[k] if k in row else d)
+
+    hh = g("has_history") if has_history is None else has_history
+    hist_known = hh is None or bool(hh)
+
+    def hist(v):
+        return v if hist_known else -1
+
+    age = float(_num(g("age")) or 40.0)
+    band = AgeBand.from_age(age).value
+    hr = _num(g("heart_rate"))
+    pain = g("pain_score")
+    pain = None if (pain is None or pain == -1 or (isinstance(pain, float) and pain != pain)) else pain
+
+    feats = {
+        "age": age,
+        "is_pediatric": 1 if band == "pediatric" else 0,
+        "is_adolescent": 1 if band == "adolescent" else 0,
+        "is_geriatric": 1 if band == "geriatric" else 0,
+        "heart_rate": hr,
+        "hr_to_age_ratio": (hr / max(age, 1)) if hr is not None else None,
+        "respiratory_rate": _num(g("respiratory_rate")),
+        "systolic_bp": _num(g("systolic_bp")),
+        "diastolic_bp": _num(g("diastolic_bp")),
+        "spo2": _num(g("spo2")),
+        "temperature_c": _num(g("temperature_c")),
+        "gcs_severity": classify_gcs(_num(g("gcs_total")), band),
+        "pain_score_clean": pain,
+        "pain_score_missing": 1 if pain is None else 0,
+        "num_prior_ed_visits_12m": hist(_num(g("num_prior_ed_visits_12m"))),
+        "num_prior_admissions_12m": hist(_num(g("num_prior_admissions_12m"))),
+        "num_active_medications": hist(_num(g("num_active_medications"))),
+        "num_comorbidities": hist(_num(g("num_comorbidities"))),
+        "mental_status_severity": MENTAL_STATUS_SEVERITY.get(
+            str(g("mental_status_triage", "alert") or "alert").lower(), 0
+        ),
+    }
+    for hx in HX_COLUMNS:
+        feats[hx] = hist(1 if g(hx, 0) else 0)
+
+    return {k: (-1 if v is None else v) for k, v in feats.items()}
+
+
 # monotonic constraints for the binary high-acuity (ESI<=2) reduction --
 # +1 = risk rises as feature rises, -1 = risk falls as feature rises
 MONOTONIC_MAP = {
