@@ -5,7 +5,6 @@ hybrid_scorer.py design: escalate one ESI level AND require senior review.
 It must never fall through with no recommendation.
 """
 
-import pytest
 
 from engine.conformal import (
     classify_prediction_set,

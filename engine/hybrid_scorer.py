@@ -33,6 +33,10 @@ def _agreement_weight(rules_acuity: int, ml_acuity: int) -> float:
 
 
 def hybrid_score(patient: PatientRecord) -> dict:
+    """Part 1 (synthetic-schema) hybrid recommendation: min() of the rules
+    and ML layers, a hand-tuned combined confidence, and one-directional
+    low-confidence escalation. The real-data path replaces the confidence
+    formula with conformal prediction sets (engine/conformal.py)."""
     rules_result = rules_based_acuity(patient)
     ml_result = ml_score(patient)
 

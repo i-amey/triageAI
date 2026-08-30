@@ -23,7 +23,8 @@ def _append(entry: dict):
         f.write(json.dumps(entry) + "\n")
 
 
-def record_recommendation(hybrid_result: dict):
+def record_recommendation(hybrid_result: dict) -> dict:
+    """Log a Part 1 (synthetic-path) hybrid_score() recommendation."""
     entry = {
         "event": "recommendation",
         "timestamp": _now_iso(),
@@ -64,7 +65,9 @@ def record_real_recommendation(patient_id: str, result: dict):
 
 
 def record_override(patient_id: str, system_acuity: int, override_acuity: int,
-                     clinician_id: str, reason_code: str, free_text_reason: str = ""):
+                     clinician_id: str, reason_code: str, free_text_reason: str = "") -> dict:
+    """Log a clinician override of the system recommendation, with the
+    override direction derived (more_urgent / less_urgent / no_change)."""
     entry = {
         "event": "clinician_override",
         "timestamp": _now_iso(),
@@ -82,7 +85,8 @@ def record_override(patient_id: str, system_acuity: int, override_acuity: int,
 
 
 def record_reassessment_trigger(patient_id: str, trigger_type: str, detail: str,
-                                 old_acuity: int, new_acuity: int):
+                                 old_acuity: int, new_acuity: int) -> dict:
+    """Log an automatic re-assessment (wait_time_exceeded | vitals_worsened)."""
     entry = {
         "event": "reassessment_trigger",
         "timestamp": _now_iso(),
@@ -97,6 +101,7 @@ def record_reassessment_trigger(patient_id: str, trigger_type: str, detail: str,
 
 
 def read_audit_trail(patient_id: str = None) -> list:
+    """All log entries, or just one patient's when patient_id is given."""
     if not os.path.exists(LOG_PATH):
         return []
     entries = []
@@ -109,5 +114,7 @@ def read_audit_trail(patient_id: str = None) -> list:
 
 
 def reset_log():
+    """Delete the demo log file (demo/test setup only -- a real deployment
+    never deletes audit records; see the 6-year-retention note above)."""
     if os.path.exists(LOG_PATH):
         os.remove(LOG_PATH)

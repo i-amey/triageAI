@@ -42,7 +42,7 @@ from sklearn.model_selection import StratifiedKFold
 
 from data.real_data_loader import load_joined, three_way_split, DATA_DIR
 from data.schema import AgeBand
-from engine.real_ml_pipeline import build_features, FEATURE_COLUMNS
+from engine.real_ml_pipeline import build_features
 from engine.real_rules_engine import real_rules_acuity
 from engine.conformal import resolve_acuity
 from engine.train_and_persist import MODELS_DIR, train_and_persist, artifacts_present

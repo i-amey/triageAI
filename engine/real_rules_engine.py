@@ -23,7 +23,6 @@ free-text note (the bus-scenario `note`, or the live intake
 """
 
 import os
-import re
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.schema import AgeBand

@@ -71,24 +71,31 @@ patient_triage_ai/
     real_data_loader.py         join train/history/complaints; rebins age band;
                                 stratified disjoint train/calibration/test split
     make_dashboard_sample.py    freezes 50 Kaggle test.csv rows -> dashboard_sample.csv
-    schema.py, synthetic_*.py   Part 1 synthetic set (now test fixtures only)
-    red_flag_template_bank.py   assertion-typed phrasings for the NLP A/B benchmark
-    text_generation.py          synthetic negated/uncertain/family text generator
+    schema.py                   AgeBand / Vitals / PatientRecord (shared by both paths)
+    synthetic_patients.py       18-patient hand-crafted set — permanent qualitative
+                                regression fixture (pinned by tests/)
+    legacy_synthetic/           pre-real-data generation harness (corpus, text,
+                                template bank) — see its README; not on the live path
   engine/
     real_ml_pipeline.py         5-class model, monotonic aux model, feature builders
     real_rules_engine.py        deterministic real-schema safety net (BUS03 floor)
-    conformal.py                split-conformal + resolve_acuity() tier logic
+    conformal.py                shared split-conformal machinery + resolve_acuity() tiers
+    modeling.py                 shared monotonic-constraint builder + cost-threshold
+                                derivation (single home for both pipelines)
     real_scorer.py              score_real_patient()  — the single entry point
     train_and_persist.py        train once -> models/*.joblib
+    validate.py                 full validation harness -> docs/VALIDATION_REPORT.md
     bus_accident_scenario.py    scripted mass-casualty demo (via score_real_patient)
     queue_surge.py              priority queue + aging + uncertainty bump + surge
     nlp_assertion.py            pyConTextNLP assertion-aware red-flag extraction
     cost_threshold.py           Elkan vs TunedThresholdClassifierCV (synthetic)
+    cost_threshold_real.py      the same comparison on the real dataset (canonical split)
     monotonic_check.py          monotonic-constraint validation
     thresholds.py, features.py, rules_engine.py, hybrid_scorer.py, ml_scorer.py
                                 Part 1 synthetic engine (test fixtures / reference)
     audit.py                    append-only JSON-lines audit log
   tests/                        pytest suite (60 tests)
+  docs/VALIDATION_REPORT.md     full validation writeup (accuracy, coverage, CV, PSI)
   app.py                        Streamlit dashboard (real model)
   demo.py                       real-data CLI walkthrough
   requirements.txt
@@ -108,7 +115,9 @@ pip install -r requirements.txt
 python engine/train_and_persist.py     # once -> models/*.joblib (~90 s)
 python data/make_dashboard_sample.py   # once -> data/dashboard_sample.csv (committed)
 
-streamlit run app.py                    # dashboard: bus demo / live queue / validation / audit
+streamlit run app.py                    # single-screen live board (queue / validation / audit)
+python feed_bus_accident.py             # second terminal: streams the bus-accident scenario
+                                        # into the live queue, scored arrival by arrival
 python demo.py                          # CLI walkthrough
 pytest                                  # 60 tests (real-scorer tests skip without data/ or models/)
 ```
@@ -118,6 +127,8 @@ pytest                                  # 60 tests (real-scorer tests skip witho
 ---
 
 ## Validated benchmarks (real held-out test set, n = 16,012)
+
+Full writeup — per-class/per-band breakdowns, Mondrian conformal coverage, 5-fold CV, adversarial validation, PSI — in [docs/VALIDATION_REPORT.md](docs/VALIDATION_REPORT.md).
 
 | Metric | Value |
 |---|---|
@@ -133,7 +144,7 @@ pytest                                  # 60 tests (real-scorer tests skip witho
 ### Two corrections this real data forced (vs. earlier synthetic-only planning)
 
 1. **`monotonic_cst` has no multiclass support in scikit-learn.** The primary 5-class model is unconstrained; a **separate binary high-acuity model** carries the monotonic constraint as a sanity check (99.5%). Do not try to force it onto the 5-class model — it raises `ValueError`.
-2. **Elkan's cost-ratio threshold underperforms on real data.** Elkan's theorem assumes near-perfect calibration; the synthetic corpus has it, real data does not. On real data the theoretical threshold (p\* = 0.091 from a 1:10 undertriage:overtriage ratio) cost *more* than the naive 0.5 default; **`TunedThresholdClassifierCV`** (learned threshold ≈ 0.30) was the best. Deploy the tuned threshold; keep Elkan's as a logged sanity check only.
+2. **Elkan's cost-ratio threshold underperforms on real data.** Elkan's theorem assumes near-perfect calibration; the synthetic corpus has it, real data does not. On real data the theoretical threshold (p\* = 0.091 from a 1:10 undertriage:overtriage ratio) cost *more* than the naive 0.5 default (1150 vs 589 on the held-out split); **`TunedThresholdClassifierCV`** (learned threshold **0.373**) was the best (cost 515). Reproduce with `python engine/cost_threshold_real.py` (canonical seed-42 split). Deploy the tuned threshold; keep Elkan's as a logged sanity check only.
 
 ### Environment note
 

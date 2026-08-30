@@ -10,7 +10,7 @@ import re
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from data.schema import PatientRecord, AgeBand
+from data.schema import PatientRecord
 from engine.thresholds import classify_all_vitals, VitalStatus
 
 # Chief-complaint / observed-distress red-flag patterns -> forces ESI 1 (resuscitation-level)
@@ -52,6 +52,10 @@ def _text_matches(patterns, *texts) -> bool:
 
 
 def rules_based_acuity(patient: PatientRecord) -> dict:
+    """Deterministic ESI recommendation from red-flag text patterns +
+    age-stratified vitals. Returns {'acuity', 'reasons', 'vitals_summary',
+    'data_completeness'}; escalation-only by construction (starts at ESI 5,
+    every step can only lower the number)."""
     has_copd = any("copd" in c.lower() for c in patient.known_conditions)
     vitals_summary = classify_all_vitals(patient.vitals, patient.age_years, has_copd=has_copd)
 

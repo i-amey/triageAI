@@ -36,7 +36,10 @@ LEAKAGE_COLUMNS = ["disposition", "ed_los_hours"]
 EXCLUDE_ALWAYS = ["patient_id", "site_id", "triage_nurse_id"] + LEAKAGE_COLUMNS
 
 
-def load_joined(n_rows=None):
+def load_joined(n_rows=None) -> pd.DataFrame:
+    """Join train.csv + patient_history.csv + chief_complaints.csv on
+    patient_id, rebin age_band from raw age, and split pain_score's -1
+    missingness sentinel into pain_score_clean / pain_score_missing."""
     train = pd.read_csv(f"{DATA_DIR}/train.csv", nrows=n_rows)
     hist = pd.read_csv(f"{DATA_DIR}/patient_history.csv")
     cc = pd.read_csv(f"{DATA_DIR}/chief_complaints.csv")
@@ -55,6 +58,7 @@ def load_joined(n_rows=None):
 
 
 def add_interaction_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Add hr_to_age_ratio and the age-band indicator columns."""
     df = df.copy()
     # heart rate relative to age -- same intuition as the age-banded
     # threshold logic, expressed as a continuous ratio the tree model can

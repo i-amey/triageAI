@@ -186,7 +186,6 @@ def classify_all_vitals(vitals: Vitals, age_years: float, has_copd: bool = False
 
 if __name__ == "__main__":
     # quick sanity check across age bands with an identical borderline HR/temp
-    from data.schema import Vitals
     test_vitals = Vitals(heart_rate=115, resp_rate=22, systolic_bp=110, spo2=95, temp_c=38.5, consciousness="alert")
     for age in [2, 15, 40, 78]:
         result = classify_all_vitals(test_vitals, age)

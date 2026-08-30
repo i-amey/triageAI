@@ -7,7 +7,7 @@ ESI 2, because the ML model (84% accurate) demonstrably under-triages it.
 
 import pytest
 
-from engine.real_rules_engine import real_rules_acuity, GCS_HARD_FLOOR
+from engine.real_rules_engine import real_rules_acuity
 
 
 def _reassuring_vitals(**over):
