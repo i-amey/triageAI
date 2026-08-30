@@ -13,7 +13,6 @@ import copy
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from engine.hybrid_scorer import hybrid_score
 from engine import audit
 
 # max safe wait before mandatory re-assessment, in minutes (CTAS/ATS-style ceilings)
@@ -113,7 +112,13 @@ def summarize(admit_log, label):
 
 def simulate_deterioration_trigger(patient, original_result):
     """Simulate a repeat vitals check partway through the wait showing worsening,
-    and demonstrate the automatic re-assessment this triggers."""
+    and demonstrate the automatic re-assessment this triggers.
+
+    hybrid_score is imported lazily: it is only needed by this synthetic-path
+    demo and __main__, so the live dashboard path (app.py -> simulate_queue)
+    never pulls in the synthetic scorer chain."""
+    from engine.hybrid_scorer import hybrid_score
+
     worsened = copy.deepcopy(patient)
     # simulate a repeat check ~20 min into the wait: tachycardic, hypotensive drift, fever climbing
     worsened.vitals.heart_rate = (worsened.vitals.heart_rate or 90) + 28
@@ -137,6 +142,7 @@ def simulate_deterioration_trigger(patient, original_result):
 
 if __name__ == "__main__":
     from data.synthetic_patients import load_patients
+    from engine.hybrid_scorer import hybrid_score
 
     audit.reset_log()
     records, meta = load_patients()

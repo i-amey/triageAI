@@ -21,7 +21,7 @@ ML layer downgrade a rules-engine escalation.
 import numpy as np
 import os
 import sys
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from engine.features import FEATURE_NAMES
 
 AGE_BAND_MIX = [

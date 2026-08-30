@@ -16,14 +16,16 @@ from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score, classification_report
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from data.synthetic_training_corpus import generate_training_data
-from engine.features import extract_features, FEATURE_NAMES
+from data.legacy_synthetic.synthetic_training_corpus import generate_training_data
+from engine.features import extract_features
 from data.schema import PatientRecord
 
 _MODEL = None
 
 
 def train_model(n=3000, seed=42):
+    """Train + Platt-calibrate the synthetic-corpus classifier; returns
+    (model, held-out metrics dict)."""
     X, y = generate_training_data(n=n, seed=seed)
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=seed, stratify=y)
 
@@ -40,6 +42,7 @@ def train_model(n=3000, seed=42):
 
 
 def get_model():
+    """Train-once, cached-thereafter accessor for the synthetic model."""
     global _MODEL
     if _MODEL is None:
         _MODEL, _stats = train_model()
@@ -47,6 +50,8 @@ def get_model():
 
 
 def ml_score(patient: PatientRecord) -> dict:
+    """Score one patient: {'predicted_acuity', 'probabilities', 'confidence'}
+    (confidence = max calibrated class probability)."""
     model = get_model()
     x = np.array([extract_features(patient)])
     proba = model.predict_proba(x)[0]  # ordered by model.classes_

@@ -15,8 +15,8 @@ triage narratives are.
 import os
 import numpy as np
 import sys
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from data.red_flag_template_bank import TEMPLATE_BANK, SYMPTOM_KEYS
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from data.legacy_synthetic.red_flag_template_bank import TEMPLATE_BANK, SYMPTOM_KEYS
 
 # probability that a FALSE symptom still gets an explicit (negated/
 # uncertain/historical/family) mention in the text, vs. being omitted

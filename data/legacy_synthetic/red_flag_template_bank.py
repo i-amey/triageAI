@@ -219,19 +219,8 @@ TEMPLATE_BANK = {
     },
 }
 
-# maps each symptom key to the surface-form phrase(s) a target matcher
-# should look for -- used by engine/nlp_assertion.py to build TargetRules
-SYMPTOM_TARGET_PHRASES = {
-    "chest_pain": ["chest pain", "chest tightness", "chest discomfort"],
-    "shortness_of_breath": ["shortness of breath", "difficulty breathing", "breathlessness"],
-    "facial_droop": ["facial droop"],
-    "new_confusion": ["confusion", "confused", "disoriented"],
-    "severe_abdominal_pain": ["abdominal pain", "abdomen pain", "rigid abdomen"],
-    "seizure": ["seizure"],
-    "syncope": ["loss of consciousness", "syncope", "syncopal"],
-    "active_hemorrhage": ["bleeding", "hemorrhage"],
-    "severe_headache": ["headache"],
-    "suicidal_ideation": ["suicidal ideation", "self-harm", "suicidal"],
-}
+# NOTE: SYMPTOM_TARGET_PHRASES (the target-matcher phrase map) used to live
+# here but is inference-time configuration for the live NLP layer, not
+# generation machinery -- it now lives in engine/nlp_assertion.py.
 
 SYMPTOM_KEYS = list(TEMPLATE_BANK.keys())

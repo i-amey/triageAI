@@ -14,8 +14,9 @@ therefore uses **pyConTextNLP** (Chapman's original ConText reference
 implementation): same algorithm, pure Python, no spaCy, no compiled
 extensions. The assertion-modifier lexicon is defined in-memory below
 (negation / uncertainty / historical / family triggers), tuned to the
-phrasings in data/red_flag_template_bank.py; multi-word triggers are used
-wherever a bare word would over-match an affirmed phrasing.
+phrasings in data/legacy_synthetic/red_flag_template_bank.py; multi-word
+triggers are used wherever a bare word would over-match an affirmed
+phrasing.
 
 "Uncertain" is handled deliberately differently from the other three:
 a hedged finding ("possible facial droop") still gets escalated -- this
@@ -29,7 +30,22 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pyConTextNLP.pyConTextGraph as pyConText
 import pyConTextNLP.itemData as itemData
-from data.red_flag_template_bank import SYMPTOM_TARGET_PHRASES
+
+# maps each symptom key to the surface-form phrase(s) the target matcher
+# looks for at inference time. Lives here (not with the legacy synthetic
+# template bank) because it configures the LIVE nurse-note extraction.
+SYMPTOM_TARGET_PHRASES = {
+    "chest_pain": ["chest pain", "chest tightness", "chest discomfort"],
+    "shortness_of_breath": ["shortness of breath", "difficulty breathing", "breathlessness"],
+    "facial_droop": ["facial droop"],
+    "new_confusion": ["confusion", "confused", "disoriented"],
+    "severe_abdominal_pain": ["abdominal pain", "abdomen pain", "rigid abdomen"],
+    "seizure": ["seizure"],
+    "syncope": ["loss of consciousness", "syncope", "syncopal"],
+    "active_hemorrhage": ["bleeding", "hemorrhage"],
+    "severe_headache": ["headache"],
+    "suicidal_ideation": ["suicidal ideation", "self-harm", "suicidal"],
+}
 
 # --- ConText assertion-modifier lexicon (in-memory, no external KB files) ---
 CATEGORY_NEGATED = "negated_existence"
@@ -145,7 +161,7 @@ def naive_regex_baseline(text: str) -> dict:
 
 
 if __name__ == "__main__":
-    from data.text_generation import generate_symptom_flags, compose_complaint_text
+    from data.legacy_synthetic.text_generation import generate_symptom_flags, compose_complaint_text
     import numpy as np
 
     rng = np.random.default_rng(42)
