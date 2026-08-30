@@ -1,94 +1,65 @@
 # PatientTriage.ai
 
-**A working prototype of an AI-assisted emergency-department triage scorer.**
-Round 2 deliverable for an Accenture-style case competition ("Nation with NaMo"
-format). This repository is the *prototype* track — a runnable demonstration of
-the core triage-scoring mechanism on simulated data. The business proposal
-(problem framing, business case, roadmap) is a separate track.
+**An AI-assisted emergency-department triage engine, trained on the provided 80,000-encounter dataset.**
+Round 2 deliverable for an Accenture-style case competition ("Nation with NaMo" format). This repo is the *prototype* track — a runnable engine + dashboard that scores real-schema patient encounters, quantifies its own uncertainty, and keeps a deterministic safety net and a clinician in the loop.
 
-The brief's hard constraints drove every design decision here:
+The brief's hard constraints drove every design decision:
 
-- symptoms present **differently by age** — a single adult-calibrated model is a
-  silent safety risk, so vitals thresholds and escalation are age-stratified;
-- **data completeness at intake is wildly variable** — a first-time patient may
-  arrive with almost nothing, so missing data is itself a modelled signal and
-  drags confidence down;
-- **under-triage is categorically worse than over-triage** — the engine is
-  deliberately biased toward escalation under uncertainty, and that bias is
-  *demonstrable* (see the results table), not just claimed;
-- every recommendation is **explainable in seconds** and **overridable by a
-  clinician**, with a full audit trail and a named regulatory jurisdiction.
+- vital-sign thresholds differ by age — a single adult-calibrated model is a silent safety risk, so classification is **age-stratified** (`engine/thresholds.py`);
+- data completeness at intake is wildly variable — missingness is a modelled signal, and prior-history availability is tracked separately (`has_history`);
+- **under-triage is categorically worse than over-triage** — the engine is deliberately biased toward escalation under uncertainty, and that bias is *demonstrable* (see the bus-accident scenario), not just claimed;
+- every recommendation is **explainable** (per-feature SHAP attributions) and **overridable** by a clinician, with an append-only audit trail and a named jurisdiction (US / HIPAA).
 
 ---
 
-## Why hybrid, and not a single ML model
+## Architecture
 
-The engine runs two independent layers and combines them with a third:
+Three layers, combined one-directionally — nothing can push the recommendation *less* urgent except a logged clinician override.
 
 ```
-                     ┌─────────────────────────────┐
-                     │  PatientRecord (intake)      │
-                     │  vitals · demographics ·     │
-                     │  chief complaint · history · │
-                     │  observed distress           │
-                     └──────────────┬──────────────┘
-              ┌─────────────────────┴─────────────────────┐
-              ▼                                           ▼
- ┌──────────────────────────────┐        ┌──────────────────────────────────┐
- │  1. Rules safety net          │        │  2. ML risk layer                 │
- │  engine/rules_engine.py       │        │  engine/ml_scorer.py              │
- │  deterministic, ESI-v5 style  │        │  calibrated GradientBoosting      │
- │  age-stratified vital bands   │        │  vitals · demographics ·          │
- │  red-flag / concern text      │        │  data-completeness patterns       │
- │  patterns                     │        │  — deliberately BLIND to free     │
- │  starts at ESI-5, escalates   │        │  text so it reasons independently │
- │  → rules_acuity + reasons[]   │        │  → ml_acuity + class probabilities│
- └───────────────┬──────────────┘        └────────────────┬─────────────────┘
-                 └───────────────┬───────────────────────┘
-                                 ▼
-              ┌────────────────────────────────────────────┐
-              │  3. Hybrid combiner                         │
-              │  engine/hybrid_scorer.py                    │
-              │                                            │
-              │  final = min(rules_acuity, ml_acuity)       │
-              │      (lower ESI = more urgent; either layer │
-              │       can escalate, neither can talk the    │
-              │       other down)                          │
-              │                                            │
-              │  combined_confidence =                      │
-              │      ml_confidence                          │
-              │      × (0.5 + 0.5 · data_completeness)      │
-              │      × agreement_weight(rules, ml)          │
-              │      × (0.85 if zero prior history else 1)  │
-              │                                            │
-              │  confidence < 0.40 → escalate one ESI level │
-              │  confidence < 0.22 → escalate AND flag      │
-              │                      requires_senior_review │
-              │  escalation only ever lowers the number,    │
-              │  floored at ESI 1                           │
-              │  never returns a score without a confidence │
-              └───────────────┬────────────────────────────┘
-                              ▼
-       final_acuity · confidence · rationale (both layers) · flags
+              real-schema encounter  (age, vitals, GCS, mental status,
+              hx_* flags, chief complaint / nurse note)
                               │
-        ┌─────────────────────┼──────────────────────────┐
-        ▼                     ▼                           ▼
- engine/queue_surge.py   engine/audit.py            app.py / demo.py
- priority queue,         append-only who/when/what   Streamlit UI +
- 3× surge sim,           45 CFR 164.312(b) shape     clinician override +
- re-assessment triggers                              audit viewer
+              ┌───────────────┴───────────────────┐
+              ▼                                   ▼
+ ┌──────────────────────────────┐   ┌────────────────────────────────────┐
+ │  1. ML risk layer             │   │  2. Deterministic safety net        │
+ │  engine/real_ml_pipeline.py   │   │  engine/real_rules_engine.py        │
+ │  HistGradientBoosting, 5-class │   │  GCS<=8 -> ESI 1 floor              │
+ │  masking augmentation (train)  │   │  age-stratified vital bands         │
+ │  -> point ESI + class probs    │   │  anticoag-proxy Hx + head-strike    │
+ │                                │   │    -> at least ESI 2 (bleed risk)   │
+ │  split-conformal wrapper       │   │  life-threat / emergent symptoms    │
+ │  engine/conformal.py           │   │    in the note via pyConTextNLP     │
+ │  -> PREDICTION SET at 80/90/95%│   │    (assertion-aware: "denies chest  │
+ │     coverage. set size is the  │   │    pain" does NOT escalate)         │
+ │     uncertainty signal.        │   │  -> rules_acuity + reasons[]        │
+ └───────────────┬──────────────┘   └────────────────┬───────────────────┘
+                 └───────────────┬───────────────────┘
+                                 ▼
+              ┌──────────────────────────────────────────────┐
+              │  3. resolve_acuity()  (engine/conformal.py)   │
+              │  base = min(ml_point, prediction_set, floor)  │
+              │  singleton set  -> trust it                   │
+              │  >=2-class set   -> escalate one ESI level    │
+              │  EMPTY set       -> escalate one level AND    │
+              │                     requires_senior_review    │
+              │  escalation only lowers the number, floor 1   │
+              └───────────────┬──────────────────────────────┘
+                              ▼
+   final_acuity · prediction_set · set_tier · SHAP drivers · flags
+                              │
+        engine/real_scorer.py :: score_real_patient()  — the ONE entry point
+                              │
+        ┌─────────────────────┼──────────────────────┐
+        ▼                     ▼                       ▼
+ engine/queue_surge.py   engine/audit.py        app.py / demo.py /
+ priority queue,         append-only,           engine/bus_accident_scenario.py
+ aging, uncertainty      45 CFR 164.312(b)
+ bump, surge sim
 ```
 
-**The hybrid design is not decoration.** In validation, the ML layer *alone*
-missed two of the most dangerous cases in the test set — **P13** (geriatric
-hypothermia masking sepsis — no fever at all, so a fever-tuned model sails past
-it) and **P17** (acute stroke — presents through complaint text and mild vitals
-deviation). The rules layer caught both. This mirrors the real-world external-
-validation failure of the **Epic Sepsis Model** (Wong et al., *JAMA Internal
-Medicine* 2021: 33% sensitivity, AUC 0.63 at Michigan Medicine). A single model
-— however good its headline metrics — is a liability without a deterministic
-safety net underneath it, and without mandatory local revalidation before
-go-live.
+**Why the hybrid, concretely.** In the scripted bus-accident scenario, patient **BUS03** — 78, anticoagulated (`hx_coagulopathy` + `hx_atrial_fibrillation`), minor head bump, entirely reassuring vitals — is predicted **ESI 4 by the 84%-accurate ML model alone**. The deterministic rules floor rescues it to **ESI 2**: an anticoagulated head-strike carries intracranial-bleed risk that early vitals cannot show. This is the real-data reproduction of a failure mode a synthetic case (P07) predicted, and it mirrors the external-validation collapse of the Epic Sepsis Model (Wong et al., *JAMA Internal Medicine* 2021: 33% sensitivity / AUC 0.63). A single model — however good its headline metric — needs a deterministic net under it.
 
 ---
 
@@ -97,20 +68,29 @@ go-live.
 ```
 patient_triage_ai/
   data/
-    schema.py                     PatientRecord, Vitals, AgeBand
-    synthetic_patients.py         18-patient validation / demo set (held out)
-    synthetic_training_corpus.py  ML training-data generator (synthetic)
+    real_data_loader.py         join train/history/complaints; rebins age band;
+                                stratified disjoint train/calibration/test split
+    make_dashboard_sample.py    freezes 50 Kaggle test.csv rows -> dashboard_sample.csv
+    schema.py, synthetic_*.py   Part 1 synthetic set (now test fixtures only)
+    red_flag_template_bank.py   assertion-typed phrasings for the NLP A/B benchmark
+    text_generation.py          synthetic negated/uncertain/family text generator
   engine/
-    thresholds.py                 age-stratified vital-sign classification
-    rules_engine.py               ESI-style deterministic safety net
-    features.py                   feature extraction for the ML layer
-    ml_scorer.py                  trains + serves the calibrated ML layer
-    hybrid_scorer.py              min() combiner, confidence, escalation
-    audit.py                      append-only JSON-lines audit log
-    queue_surge.py                priority queue, wait ceilings, surge sim
-  tests/                          pytest suite (see "Tests" below)
-  demo.py                         end-to-end CLI walkthrough (all 5 sections)
-  app.py                          Streamlit nurse-facing UI
+    real_ml_pipeline.py         5-class model, monotonic aux model, feature builders
+    real_rules_engine.py        deterministic real-schema safety net (BUS03 floor)
+    conformal.py                split-conformal + resolve_acuity() tier logic
+    real_scorer.py              score_real_patient()  — the single entry point
+    train_and_persist.py        train once -> models/*.joblib
+    bus_accident_scenario.py    scripted mass-casualty demo (via score_real_patient)
+    queue_surge.py              priority queue + aging + uncertainty bump + surge
+    nlp_assertion.py            pyConTextNLP assertion-aware red-flag extraction
+    cost_threshold.py           Elkan vs TunedThresholdClassifierCV (synthetic)
+    monotonic_check.py          monotonic-constraint validation
+    thresholds.py, features.py, rules_engine.py, hybrid_scorer.py, ml_scorer.py
+                                Part 1 synthetic engine (test fixtures / reference)
+    audit.py                    append-only JSON-lines audit log
+  tests/                        pytest suite (60 tests)
+  app.py                        Streamlit dashboard (real model)
+  demo.py                       real-data CLI walkthrough
   requirements.txt
 ```
 
@@ -118,173 +98,101 @@ patient_triage_ai/
 
 ## Setup and run
 
-Requires Python 3.10+ (developed and validated on 3.12).
+Python 3.10+ (developed on 3.12). Place the provided `train.csv`, `test.csv`, `patient_history.csv`, `chief_complaints.csv` in `data/` (they are gitignored — ~36 MB).
 
 ```bash
 python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# macOS / Linux:
-source .venv/bin/activate
-
+.venv\Scripts\activate            # Windows;  source .venv/bin/activate elsewhere
 pip install -r requirements.txt
+
+python engine/train_and_persist.py     # once -> models/*.joblib (~90 s)
+python data/make_dashboard_sample.py   # once -> data/dashboard_sample.csv (committed)
+
+streamlit run app.py                    # dashboard: bus demo / live queue / validation / audit
+python demo.py                          # CLI walkthrough
+pytest                                  # 60 tests (real-scorer tests skip without data/ or models/)
 ```
 
-Then:
-
-```bash
-python demo.py            # end-to-end CLI walkthrough: scores 18 patients,
-                          # runs a normal shift + a 3× surge, fires a
-                          # deterioration re-assessment, captures a clinician
-                          # override, prints the audit trail
-
-streamlit run app.py      # nurse-facing UI: intake (synthetic or manual) →
-                          # colour-coded ESI badge + confidence + dual-layer
-                          # rationale → escalation banner → override form →
-                          # queue/surge view → audit-log viewer
-
-pytest                    # test suite (~20s: the ML layer trains once)
-```
-
-The ML layer trains on first use (a few seconds) and is cached for the process
-lifetime; there is no checked-in model artifact.
+`models/` is gitignored; rebuild it from the CSVs with `train_and_persist.py`.
 
 ---
 
-## Validated benchmarks
+## Validated benchmarks (real held-out test set, n = 16,012)
 
-`python demo.py` from the repo root reproduces the numbers below. The ML-side
-figures carry mild non-determinism across scikit-learn versions
-(`GradientBoostingClassifier` + `CalibratedClassifierCV`); everything else is
-deterministic.
+| Metric | Value |
+|---|---|
+| Primary 5-class exact accuracy | **84.5%** |
+| Within-one-ESI-level accuracy | **99.8%** (errors are almost all adjacent-class) |
+| Binary high-acuity model (monotonic aux) | **99.5%** |
+| Split-conformal empirical coverage @ 80 / 90 / 95% target | 79.8% / 89.6% / 95.1% |
+| Empty prediction sets @ 80% target | **8.8%** → escalate + mandatory senior review |
+| Stratified split | 47,993 train / 15,995 calibration / 16,012 test |
 
-| Check | Expected (build spec §5) | This build |
-|---|---|---|
-| Patients scored with a non-null confidence | 18 / 18 | **18 / 18** |
-| Escalated for low confidence | 6 / 18 — P03, P07, P10, P11, P14, P18 | **6 / 18, same IDs** |
-| Flagged `requires_senior_review` | 2 / 18 — P07, P14 | **2 / 18 — P14, P17** ¹ |
-| Rules-only layer vs. hand-labelled ESI | 17 / 18 — sole miss P05 | **17 / 18 — sole miss P05** |
-| Hybrid never under-triaged vs. clinical expectation | 17 / 18 — sole exception P05 | **17 / 18 — sole exception P05** |
-| ML held-out exact accuracy | ≈ 0.70 | **0.697** |
-| ML held-out within-one-ESI-level accuracy | ≈ 0.98 | **0.984** |
-| Normal shift — average / max wait (10 bays) | ≈ 3.4 / ≈ 17 min | **3.4 / 17.0 min** |
-| Normal shift — safe-wait-ceiling breaches | 4 — P12, P17, P14, P15 | **4, same IDs** |
-| 3× surge — average / max wait (same 10 bays) | ≈ 11.1 / ≈ 33 min | **11.1 / 33.0 min** |
-| 3× surge — safe-wait-ceiling breaches | 7 (incl. ESI-1 stroke P17) | **7, incl. P17** |
-| P04 deterioration re-assessment | ESI 3 → ESI 2, `reassessment_trigger` logged | **ESI 3 → ESI 2, logged** |
-| P09 clinician override captured in audit trail | yes | **yes** |
+**NLP assertion layer** (`engine/nlp_assertion.py`, 300 synthetic notes / 3,000 checks): **95.9%** accuracy vs. **82.5%** for a negation-blind regex baseline. Every one of the pyConText layer's residual "errors" is the deliberate *uncertain → still counts as present* choice — zero genuine negation / historical / family misclassifications.
 
-¹ `requires_senior_review` fires when combined confidence < 0.22. Three patients
-sit within ±0.05 of that line (P07 ≈ 0.27, P14 ≈ 0.21, P17 ≈ 0.20); which two
-land below it shifts with the scikit-learn version's probability calibration.
-The **count is unchanged (2/18)**, P07 is still auto-escalated to ESI 1, and P17
-is still correctly ESI 1 — no safety property changes.
+### Two corrections this real data forced (vs. earlier synthetic-only planning)
 
-### The single strongest "surge is a safety issue" data point
+1. **`monotonic_cst` has no multiclass support in scikit-learn.** The primary 5-class model is unconstrained; a **separate binary high-acuity model** carries the monotonic constraint as a sanity check (99.5%). Do not try to force it onto the 5-class model — it raises `ValueError`.
+2. **Elkan's cost-ratio threshold underperforms on real data.** Elkan's theorem assumes near-perfect calibration; the synthetic corpus has it, real data does not. On real data the theoretical threshold (p\* = 0.091 from a 1:10 undertriage:overtriage ratio) cost *more* than the naive 0.5 default; **`TunedThresholdClassifierCV`** (learned threshold ≈ 0.30) was the best. Deploy the tuned threshold; keep Elkan's as a logged sanity check only.
 
-Under normal load the ESI-1 stroke patient **P17** is seen effectively
-immediately. Under a 3× surge with the *same* bay capacity, P17 breaches its
-zero-minute safe-wait ceiling. Surge mode is a genuine patient-safety event, not
-just a throughput inconvenience — and the system flags it automatically via the
-re-assessment trigger.
+### Environment note
+
+medspaCy (the SOTA spec's named NLP library) cannot load on the development machine — Windows Smart App Control blocks spaCy's unsigned compiled extensions. `engine/nlp_assertion.py` uses **pyConTextNLP** instead: Chapman's original ConText reference implementation, same algorithm, pure Python, no compiled dependencies.
 
 ---
 
 ## Regulatory jurisdiction: US / HIPAA
 
-The audit log is built to the **45 CFR 164.312(b)** audit-control shape:
-mechanisms to record and examine activity in systems that touch ePHI — every
-automated recommendation and every clinician override is logged with
-**who / when / what**, append-only. A real deployment would also honour
-**45 CFR 164.316(b)(2)(i)** (six-year retention) and write to a retained,
-tamper-evident store rather than a local JSON-lines file; the record *shape* in
-`engine/audit.py` is what carries over.
-
-This assumption is load-bearing for the audit design. It is stated identically
-in `engine/audit.py`, here, and (separately) in the business proposal — do not
-let one part of the project drift to a GDPR framing without updating all three.
+The audit log (`engine/audit.py`) is built to the **45 CFR 164.312(b)** audit-control shape — every automated recommendation and every clinician override logged **who / when / what**, append-only. A real deployment would also honour **45 CFR 164.316(b)(2)(i)** (six-year retention) and write to a retained, tamper-evident store. This assumption is stated identically in `audit.py`, here, and the business proposal — do not let one part drift to a GDPR framing without updating all three.
 
 ---
 
 ## Tests
 
 ```bash
-pytest
+pytest    # 60 tests
 ```
 
-| File | What it pins |
+| File | Pins |
 |---|---|
-| `tests/test_thresholds.py` | identical vitals classify **differently by age band** — HR 115 (normal for a toddler, abnormal for an adult), low-grade fever and hypothermia (critical only for geriatric), reduced consciousness weighted harder in children, missing ≠ normal |
-| `tests/test_rules_engine.py` | rules-only layer holds **17/18** against hand labels; the sole discrepancy stays P05 and stays non-urgent; stroke (P17) and masked sepsis (P13) are caught |
-| `tests/test_hybrid_scorer.py` | **every patient gets a usable confidence**; the hybrid **never lands less urgent than the rules layer** — checked on the 18 *and* adversarially by monkeypatching the ML layer to insist every patient is ESI 5 with high confidence; ML can still escalate *toward* more urgent; escalation only ever lowers the number; `requires_senior_review` ⇒ confidence < 0.22; never-under-triage 17/18 |
-| `tests/test_audit.py` | override record shape (who/when/what), `direction` derivation, and that later writes **never mutate earlier lines** (append-only) |
-
-The core safety invariant — *the ML layer, alone, can never make the final
-recommendation less urgent than the deterministic safety net* — has its own
-dedicated adversarial test in `test_hybrid_scorer.py`.
+| `test_thresholds.py` | identical vitals classify **differently by age band** |
+| `test_rules_engine.py` | Part 1 rules layer holds 17/18 vs hand labels |
+| `test_hybrid_scorer.py` | Part 1 core invariant: ML alone can never land less urgent than the rules layer — checked adversarially |
+| `test_conformal_tiers.py` | **empty conformal set escalates AND flags senior review**; never returns without a recommendation; one-directional + floored at 1 |
+| `test_real_rules_engine.py` | **BUS03**: anticoag Hx + head-strike → ≤ ESI 2 despite reassuring vitals; GCS ≤ 8 → ESI 1; negated note symptom does not escalate; range/robustness |
+| `test_real_scorer.py` | `score_real_patient()` shape; healthy → low & unflagged; BUS03 rescued with `rules_floor_fired`; final never less urgent than `min(ml, set, rules)`; coverage selectable |
+| `test_audit.py` | override record shape; later writes never mutate earlier lines |
 
 ---
 
 ## Known limitations
 
-Stated plainly, because the honesty is worth more than a confidence claim:
-
-- **The ML layer is trained on synthetic data.** No credentialed MIMIC-IV-ED
-  access was available; `data/synthetic_training_corpus.py` is built to be
-  *structurally* plausible (age-banded vitals, severity-linked deviation,
-  missingness, ~12% label noise in the ballpark of published ESI inter-rater
-  reliability) — **not** to claim clinical validity. A real deployment retrains
-  this layer on the target hospital's own historical triage data before go-live.
-- **Not clinically validated. Not a medical device.** This is a mechanism
-  demonstration for a case competition.
-- **Vital-sign thresholds in `engine/thresholds.py` are simplified/illustrative**
-  (prototype-appropriate per the brief). The *age-branching structure* mirrors
-  real practice (PALS-style paediatric bands, NEWS2-style adult bands, geriatric
-  adjustments for blunted fever/tachycardia response); the exact numbers are
-  not a clinical reference.
-- **Single-centre-style bias.** One synthetic distribution, one implied care
-  setting. Generalisation across hospitals of different scale/staffing is
-  argued in the roadmap (Phase 1: shadow-mode validation), not proven here.
-- **The 18-patient set is a demonstration/validation aid**, not a statistically
-  powered evaluation. `expected_acuity` labels are hand-assigned.
+- **`triage_acuity` is a dataset label, not clinically validated ground truth.** Not a medical device.
+- The rules engine is deliberately conservative — on the 50-patient live-queue sample the deterministic floor fires for roughly half the patients (all moves toward *more* urgent). Every threshold and the 1:10 cost ratio are prototype placeholders pending a real hospital's stated risk tolerance.
+- `chief_complaint_raw` in the training corpus is templated (~5,000 short strings); the assertion-aware NLP layer is built for the richer free-text a nurse types at intake, and is applied there.
+- **Static-snapshot data.** Real longitudinal deterioration monitoring is represented only by the queue-sim re-assessment triggers and a scripted worsening example, not a true time series (roadmap: a multi-timepoint trend layer).
+- Queue-aging constants (`AGING_MINUTES_PER_STEP`, `AGING_STEP`, `UNCERTAINTY_QUEUE_BONUS`) are tuned by inspection, not clinically validated.
 
 ---
 
 ## Key references
 
-The decisions in *this codebase* rest most directly on:
-
-- **ESI v5** — AHRQ, *Emergency Severity Index Handbook v5*. Basis for the
-  rules-engine acuity levels and escalate-from-ESI-5 logic.
-- **Epic Sepsis Model external-validation failure** — Wong et al., *JAMA
-  Internal Medicine* 2021 (33% sensitivity / AUC 0.63 at Michigan Medicine).
-  The strongest single argument for a hybrid architecture and for mandatory
-  local revalidation before go-live.
-- **Geriatric under-triage** — Blomaard et al., *J Am Geriatrics Society* 2020
-  (30-day mortality ~3× higher in geriatric high-risk vs. low-risk within every
-  MTS urgency category). Justifies the geriatric-specific thresholds.
-- **Mednition KATE** — Ivanov et al. 2020 — commercial analogue; ESI accuracy
-  75.9% (KATE) vs. 59.8% (nurses). Comparator for the business case, and the
-  source of the ~60% baseline that informs the training corpus's label-noise rate.
-- **Alert fatigue** — Felisberto et al. 2024 meta-analysis (~90% physician
-  alert-override prevalence). Why the UI's escalation banner is reserved for
-  genuinely low-confidence cases rather than firing on every patient.
-- **HIPAA audit controls** — 45 CFR 164.312(b); 45 CFR 164.316(b)(2)(i) — the
-  audit log's who/when/what shape and six-year retention requirement.
+- **ESI v5** — AHRQ *Emergency Severity Index Handbook v5*. Basis for the acuity levels and escalate-from-baseline logic.
+- **Epic Sepsis Model external-validation failure** — Wong et al., *JAMA Internal Medicine* 2021 (33% sensitivity / AUC 0.63). The case for a deterministic net + mandatory local revalidation.
+- **Geriatric under-triage** — Blomaard et al., *J Am Geriatrics Society* 2020 (30-day mortality ~3× higher in geriatric high-risk vs low-risk within every urgency category). Justifies the geriatric-specific thresholds.
+- **Conformal prediction** — distribution-free, finite-sample coverage; set size as the uncertainty signal. Implemented via MAPIE.
+- **Elkan, "The Foundations of Cost-Sensitive Learning"** (IJCAI 2001) — the cost-ratio threshold, kept as a sanity check.
+- **ConText algorithm** — Harkema et al. 2009 (generalises NegEx to negation / temporality / experiencer). Implemented via pyConTextNLP.
+- **Mistriage scale** — Sax et al., *JAMA Network Open* 2023 (Kaiser, 21 EDs): 32.2% mistriage, 3.3% undertriage vs 28.9% overtriage — the asymmetry the cost model encodes.
+- **HIPAA audit controls** — 45 CFR 164.312(b); 45 CFR 164.316(b)(2)(i).
 
 ---
 
 ## Demo video
 
-_To be recorded._ Planned walkthrough: `python demo.py` end-to-end, then
-`streamlit run app.py` — score a clear critical case (P01), a subtle geriatric
-case (P03), and a zero-history case (P14, `requires_senior_review`); show the
-dual-layer rationale; capture a clinician override on P09; open the audit trail;
-switch to the Queue & surge tab and show P17 breaching under surge.
+_To be recorded._ Planned walkthrough: `python demo.py` end-to-end, then `streamlit run app.py` — the Bus accident tab (BUS03 rescue, BUS07 breach under surge), a Live-queue drill-down (conformal set, SHAP drivers), an empty-set → senior-review case, a clinician override, and the audit trail.
 
 _(link here once recorded)_
-
----
 
 ## License
 

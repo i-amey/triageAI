@@ -39,6 +39,30 @@ def record_recommendation(hybrid_result: dict):
     return entry
 
 
+def record_real_recommendation(patient_id: str, result: dict):
+    """Log a real-data score (engine.real_scorer.score_real_patient output).
+    The real path replaces the single confidence float with a conformal
+    prediction set + tier, so the record shape differs from
+    record_recommendation() -- the log is append-only JSON-lines, so both
+    shapes coexist and each line is self-describing via its `event` field."""
+    entry = {
+        "event": "real_recommendation",
+        "timestamp": _now_iso(),
+        "patient_id": patient_id,
+        "final_acuity": result["final_acuity"],
+        "ml_point_acuity": result["ml_point_acuity"],
+        "prediction_set": result["prediction_set"],
+        "set_tier": result["set_tier"],
+        "rules_acuity": result["rules_acuity"],
+        "rules_floor_fired": result["rules_floor_fired"],
+        "escalated_for_uncertainty": result["escalated_for_uncertainty"],
+        "requires_senior_review": result["requires_senior_review"],
+        "target_coverage": result["target_coverage"],
+    }
+    _append(entry)
+    return entry
+
+
 def record_override(patient_id: str, system_acuity: int, override_acuity: int,
                      clinician_id: str, reason_code: str, free_text_reason: str = ""):
     entry = {
