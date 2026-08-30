@@ -3,5 +3,5 @@ scikit-learn
 pandas
 streamlit
 pytest
-medspacy
+pyConTextNLP
 mapie
