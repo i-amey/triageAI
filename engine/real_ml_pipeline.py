@@ -126,8 +126,10 @@ def run():
         classes = model.classes_
         covered = np.array([y_sets[i, np.where(classes == y_test[i])[0][0]] for i in range(len(y_test))])
         set_sizes = y_sets.sum(axis=1)
+        empty_rate = (set_sizes == 0).mean()  # STEP 2: these route to the senior-review tier
         print(f"  target={conf:.2f}  empirical_coverage={covered.mean():.4f}  "
-              f"avg_set_size={set_sizes.mean():.3f}  singleton_rate={(set_sizes==1).mean():.3f}")
+              f"avg_set_size={set_sizes.mean():.3f}  singleton_rate={(set_sizes==1).mean():.3f}  "
+              f"empty_set_rate={empty_rate:.3f} (-> escalate + mandatory senior review)")
 
     print("\nSHAP values on 3 real test patients...")
     explainer = shap.TreeExplainer(model)

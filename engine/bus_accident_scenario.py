@@ -23,6 +23,7 @@ import datetime
 import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from engine.real_ml_pipeline import run as train_real_pipeline, FEATURE_COLUMNS, classify_gcs, MENTAL_STATUS_SEVERITY
+from engine.conformal import resolve_acuity, SET_CONFIDENT
 from mapie.classification import SplitConformalClassifier
 from engine.queue_surge import simulate_queue, summarize
 
@@ -156,20 +157,29 @@ if __name__ == "__main__":
     classes = list(model.classes_)
 
     uncertain_patients = set()
-    print(f"\n{'ID':14} {'age':>4} {'ML_ESI':>7} {'set':>10} {'GCS_floor':>10}  note")
+    senior_review_patients = set()
+    print(f"\n{'ID':14} {'age':>4} {'ML':>3} {'set':>10} {'GCS':>4} {'final':>5} {'tier':>18} {'SR':>3}  note")
     final_acuities = {}
     for i, p in enumerate(BUS_ACCIDENT_PATIENTS):
         pid = p["patient_id"]
         set_members = [classes[j] for j in range(len(classes)) if y_sets[i, j]]
         ml_point = int(y_pred[i])
         gcs_floor = 1 if p["gcs_total"] is not None and p["gcs_total"] <= 8 else None
-        final = min([ml_point] + ([gcs_floor] if gcs_floor else []) + (set_members if set_members else [ml_point]))
-        final_acuities[pid] = final
-        is_uncertain = len(set_members) != 1
-        if is_uncertain:
+        # STEP 2: single resolution path -- min() of ml/set/floor, then
+        # tier-driven one-directional escalation. An EMPTY set is the most
+        # severe tier (escalate + requires_senior_review), never a fallthrough.
+        res = resolve_acuity(ml_point, set_members, safety_floor=gcs_floor)
+        final_acuities[pid] = res["final_acuity"]
+        if res["set_tier"] != SET_CONFIDENT or res["escalated_for_uncertainty"]:
             uncertain_patients.add(pid)
-        print(f"{pid:14} {p['age']:4} {ml_point:7} {str(set_members) if set_members else 'EMPTY':>10} "
-              f"{str(gcs_floor) if gcs_floor else '-':>10}  {p['note'][:40]}")
+        if res["requires_senior_review"]:
+            senior_review_patients.add(pid)
+        print(f"{pid:14} {ml_point:3} {str(set_members) if set_members else 'EMPTY':>10} "
+              f"{str(gcs_floor) if gcs_floor else '-':>4} {res['final_acuity']:5} {res['set_tier']:>18} "
+              f"{'YES' if res['requires_senior_review'] else '-':>3}  {p['note'][:34]}")
+
+    if senior_review_patients:
+        print(f"\n  mandatory senior review (empty conformal set): {sorted(senior_review_patients)}")
 
     # build PatientRecord-like objects for the queue simulator (it only
     # needs patient_id + arrival_time)
