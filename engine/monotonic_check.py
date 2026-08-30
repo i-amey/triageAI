@@ -13,8 +13,8 @@ import sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sklearn.ensemble import HistGradientBoostingClassifier
-from data.synthetic_training_corpus import generate_training_data
 from engine.features import FEATURE_NAMES
+from engine import modeling
 
 # +1 = risk must be non-decreasing as feature increases
 # -1 = risk must be non-increasing as feature increases
@@ -30,10 +30,12 @@ MONOTONIC_MAP = {
 
 
 def build_monotonic_constraints():
-    return [MONOTONIC_MAP.get(name, 0) for name in FEATURE_NAMES]
+    return modeling.build_monotonic_constraints(FEATURE_NAMES, MONOTONIC_MAP)
 
 
 def validate_monotonicity(n=6000, seed=42):
+    from data.legacy_synthetic.synthetic_training_corpus import generate_training_data
+
     X, y = generate_training_data(n=n, seed=seed)
     y_binary = (y <= 2).astype(int)  # high-acuity vs not
 

@@ -27,9 +27,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import joblib
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import accuracy_score, confusion_matrix
-from mapie.classification import SplitConformalClassifier
 
 from data.real_data_loader import load_joined, three_way_split
+from engine.conformal import fit_split_conformal, prediction_sets, coverage_stats
 from engine.real_ml_pipeline import build_features, build_monotonic_constraints, FEATURE_COLUMNS
 
 MODELS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
@@ -38,10 +38,13 @@ _ARTIFACTS = ("real_model.joblib", "mono_model.joblib", "conformal.joblib", "met
 
 
 def artifacts_present(models_dir=MODELS_DIR) -> bool:
+    """True when all four persisted artifacts exist in models_dir."""
     return all(os.path.exists(os.path.join(models_dir, a)) for a in _ARTIFACTS)
 
 
 def train_and_persist(models_dir=MODELS_DIR, force=False, verbose=True):
+    """Train the real-data models on the canonical seed-42 split and persist
+    the four joblib artifacts (no-op if they already exist, unless force)."""
     if artifacts_present(models_dir) and not force:
         if verbose:
             print(f"artifacts already present in {models_dir} (use force=True to retrain)")
@@ -78,19 +81,9 @@ def train_and_persist(models_dir=MODELS_DIR, force=False, verbose=True):
     coverage_table = {}
     classes = list(model.classes_)
     for tgt in CONFIDENCE_LEVELS:
-        clf = SplitConformalClassifier(estimator=model, confidence_level=tgt, prefit=True, conformity_score="lac")
-        clf.conformalize(X_cal, y_cal)
+        clf = fit_split_conformal(model, X_cal, y_cal, tgt)
         conformal[tgt] = clf
-        _, y_sets = clf.predict_set(X_test)
-        y_sets = y_sets[:, :, 0]
-        covered = np.array([y_sets[i, classes.index(y_test[i])] for i in range(len(y_test))])
-        sizes = y_sets.sum(axis=1)
-        coverage_table[tgt] = {
-            "empirical_coverage": round(float(covered.mean()), 4),
-            "avg_set_size": round(float(sizes.mean()), 3),
-            "singleton_rate": round(float((sizes == 1).mean()), 3),
-            "empty_set_rate": round(float((sizes == 0).mean()), 3),
-        }
+        coverage_table[tgt] = coverage_stats(prediction_sets(clf, X_test), classes, y_test)
 
     y_pred = model.predict(X_test)
     metadata = {

@@ -14,13 +14,13 @@ import numpy as np
 import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sklearn.ensemble import HistGradientBoostingClassifier
-from sklearn.calibration import CalibratedClassifierCV
 from sklearn.metrics import accuracy_score, confusion_matrix
-from mapie.classification import SplitConformalClassifier
 import shap
 
-from data.real_data_loader import load_joined, add_interaction_features, three_way_split, HX_COLUMNS, EXCLUDE_ALWAYS
+from data.real_data_loader import load_joined, add_interaction_features, three_way_split, HX_COLUMNS
 from data.schema import AgeBand
+from engine.conformal import fit_split_conformal, prediction_sets, coverage_stats
+from engine import modeling
 
 MENTAL_STATUS_SEVERITY = {"alert": 0, "confused": 1, "agitated": 1, "drowsy": 2, "unresponsive": 3}
 
@@ -148,7 +148,7 @@ MONOTONIC_MAP = {
 
 
 def build_monotonic_constraints():
-    return [MONOTONIC_MAP.get(c, 0) for c in FEATURE_COLUMNS]
+    return modeling.build_monotonic_constraints(FEATURE_COLUMNS, MONOTONIC_MAP)
 
 
 def run():
@@ -186,17 +186,12 @@ def run():
 
     print("\nconformal prediction on real calibration/test split...")
     for conf in (0.80, 0.90, 0.95):
-        mapie_clf = SplitConformalClassifier(estimator=model, confidence_level=conf, prefit=True, conformity_score="lac")
-        mapie_clf.conformalize(X_cal, y_cal)
-        _, y_sets = mapie_clf.predict_set(X_test)
-        y_sets = y_sets[:, :, 0]
-        classes = model.classes_
-        covered = np.array([y_sets[i, np.where(classes == y_test[i])[0][0]] for i in range(len(y_test))])
-        set_sizes = y_sets.sum(axis=1)
-        empty_rate = (set_sizes == 0).mean()  # STEP 2: these route to the senior-review tier
-        print(f"  target={conf:.2f}  empirical_coverage={covered.mean():.4f}  "
-              f"avg_set_size={set_sizes.mean():.3f}  singleton_rate={(set_sizes==1).mean():.3f}  "
-              f"empty_set_rate={empty_rate:.3f} (-> escalate + mandatory senior review)")
+        mapie_clf = fit_split_conformal(model, X_cal, y_cal, conf)
+        stats = coverage_stats(prediction_sets(mapie_clf, X_test), model.classes_, y_test)
+        # empty sets route to the STEP 2 senior-review tier
+        print(f"  target={conf:.2f}  empirical_coverage={stats['empirical_coverage']:.4f}  "
+              f"avg_set_size={stats['avg_set_size']:.3f}  singleton_rate={stats['singleton_rate']:.3f}  "
+              f"empty_set_rate={stats['empty_set_rate']:.3f} (-> escalate + mandatory senior review)")
 
     print("\nSHAP values on 3 real test patients...")
     explainer = shap.TreeExplainer(model)
