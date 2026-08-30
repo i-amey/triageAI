@@ -53,9 +53,9 @@ Three layers, combined one-directionally — nothing can push the recommendation
                               │
         ┌─────────────────────┼──────────────────────┐
         ▼                     ▼                       ▼
- engine/queue_surge.py   engine/audit.py        app.py / demo.py /
- priority queue,         append-only,           engine/bus_accident_scenario.py
- aging, uncertainty      45 CFR 164.312(b)
+ engine/queue_surge.py   engine/audit.py        app.py (live board) / demo.py /
+ priority queue,         append-only,           feed_bus_accident.py /
+ aging, uncertainty      45 CFR 164.312(b)       engine/bus_accident_scenario.py
  bump, surge sim
 ```
 
@@ -96,9 +96,13 @@ patient_triage_ai/
     audit.py                    append-only JSON-lines audit log
   tests/                        pytest suite (60 tests)
   docs/VALIDATION_REPORT.md     full validation writeup (accuracy, coverage, CV, PSI)
-  app.py                        Streamlit dashboard (real model)
+  app.py                        Streamlit dashboard, single-screen live board (real model)
+  feed_bus_accident.py          streams the mass-casualty scenario into data/live_feed.jsonl
+                                in real time, for app.py's live board to pick up and score
   demo.py                       real-data CLI walkthrough
+  submission.csv                test.csv patient_id -> predicted triage_acuity (engine/validate.py)
   requirements.txt
+  LICENSE
 ```
 
 ---
@@ -179,7 +183,7 @@ pytest    # 60 tests
 ## Known limitations
 
 - **`triage_acuity` is a dataset label, not clinically validated ground truth.** Not a medical device.
-- The rules engine is deliberately conservative — on the 50-patient live-queue sample the deterministic floor fires for roughly half the patients (all moves toward *more* urgent). Every threshold and the 1:10 cost ratio are prototype placeholders pending a real hospital's stated risk tolerance.
+- **The deterministic rules floor over-fires when applied to `chief_complaint_raw`.** [docs/VALIDATION_REPORT.md](docs/VALIDATION_REPORT.md) (§A5/B5) measured this directly: on the templated training-corpus complaint field it fires on ~60–67% of patients (all toward more urgent) and collapses full-pipeline accuracy from 0.845 to 0.309 via over-triage. It is correctly scoped for a rich hand-written nurse note — see the BUS03 rescue — but should not run in bulk against `chief_complaint_raw`; `submission.csv` therefore uses the ML point prediction, not the full pipeline. Every threshold and the 1:10 cost ratio are prototype placeholders pending a real hospital's stated risk tolerance.
 - `chief_complaint_raw` in the training corpus is templated (~5,000 short strings); the assertion-aware NLP layer is built for the richer free-text a nurse types at intake, and is applied there.
 - **Static-snapshot data.** Real longitudinal deterioration monitoring is represented only by the queue-sim re-assessment triggers and a scripted worsening example, not a true time series (roadmap: a multi-timepoint trend layer).
 - Queue-aging constants (`AGING_MINUTES_PER_STEP`, `AGING_STEP`, `UNCERTAINTY_QUEUE_BONUS`) are tuned by inspection, not clinically validated.
@@ -201,7 +205,7 @@ pytest    # 60 tests
 
 ## Demo video
 
-_To be recorded._ Planned walkthrough: `python demo.py` end-to-end, then `streamlit run app.py` — the Bus accident tab (BUS03 rescue, BUS07 breach under surge), a Live-queue drill-down (conformal set, SHAP drivers), an empty-set → senior-review case, a clinician override, and the audit trail.
+_To be recorded._ Planned walkthrough: `python demo.py` end-to-end, then `streamlit run app.py` with `python feed_bus_accident.py` running alongside it — watch the mass-casualty scenario stream into the live board arrival by arrival (BUS03's anticoag rescue, BUS07's breach under surge), drill into a patient (conformal set, SHAP drivers), trigger an empty-set → senior-review case, record a clinician override, add a walk-in, then expand the Model validation and Audit trail panels.
 
 _(link here once recorded)_
 
