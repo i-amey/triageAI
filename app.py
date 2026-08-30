@@ -1,20 +1,25 @@
 """
-PatientTriage.ai -- real-data triage dashboard (Streamlit).
+PatientTriage.ai -- real-data triage dashboard (Streamlit), single screen.
 
-Runs entirely on the model trained from the provided 80k-encounter dataset
-(engine/train_and_persist.py). Every recommendation shown -- the bus-accident
-product-review demo, the live 50-patient queue, and the manual-entry form --
-is produced by engine.real_scorer.score_real_patient(); there is no separate
-or simplified scoring path. Escalation is one-directional: the only way the
-displayed acuity moves toward less urgent is a logged clinician override.
+The dashboard is fed by a live arrival stream: any producer that appends
+JSON lines to data/live_feed.jsonl (one patient per line, real-schema
+fields + an `arrived_at` timestamp). Every new arrival is scored through
+engine.real_scorer.score_real_patient() the moment the board's polling
+fragment sees it -- there is no separate or simplified scoring path.
+Escalation is one-directional: the only way the displayed acuity moves
+toward less urgent is a logged clinician override.
 
-Run:  python engine/train_and_persist.py   (once, builds models/)
+Run:  python engine/train_and_persist.py    (once, builds models/)
       streamlit run app.py
+      python feed_bus_accident.py           (second terminal -- streams the
+                                             mass-casualty scenario into the
+                                             live queue in real time)
 """
 
+import datetime
+import json
 import os
 import sys
-import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -25,14 +30,13 @@ import streamlit as st
 from engine.real_scorer import score_real_patient, load_artifacts
 from engine.real_ml_pipeline import HX_COLUMNS
 from engine.queue_surge import simulate_queue, SAFE_WAIT_MINUTES
-from engine.bus_accident_scenario import BUS_ACCIDENT_PATIENTS, _t
 from engine import audit
 
+FEED_PATH = os.path.join(os.path.dirname(__file__), "data", "live_feed.jsonl")
 DASHBOARD_SAMPLE = os.path.join(os.path.dirname(__file__), "data", "dashboard_sample.csv")
 
 ESI_LABEL = {1: "Resuscitation", 2: "Emergent", 3: "Urgent", 4: "Less urgent", 5: "Non-urgent"}
 ESI_COLOR = {1: "red", 2: "orange", 3: "yellow", 4: "green", 5: "blue"}  # Manchester-style
-ESI_HEX = {1: "#c62828", 2: "#ef6c00", 3: "#f9a825", 4: "#2e7d32", 5: "#1e88e5"}
 MENTAL_STATES = ["alert", "confused", "drowsy", "agitated", "unresponsive"]
 REASON_CODES = ["clinical_judgment", "additional_history", "system_error", "other"]
 COMMON_HX = [c.replace("hx_", "").replace("_", " ") for c in HX_COLUMNS]
@@ -41,52 +45,66 @@ st.set_page_config(page_title="PatientTriage.ai", page_icon=":material/emergency
 
 
 # --------------------------------------------------------------------------
-# cached model + scoring
+# cached model
 # --------------------------------------------------------------------------
 @st.cache_resource(show_spinner="Loading the real-data model (trains once if models/ is missing)...")
 def _artifacts():
     return load_artifacts()
 
 
-@st.cache_data(show_spinner="Scoring patients...")
-def _score_rows(_records: list, cache_key: str, target_coverage: float) -> pd.DataFrame:
-    out = []
-    for rec in _records:
-        note = str(rec.get("note") or rec.get("chief_complaint_raw") or "")
-        r = score_real_patient(rec, note=note, target_coverage=target_coverage,
-                               has_history=rec.get("has_history"))
-        out.append({
-            "patient_id": rec.get("patient_id", "?"),
-            "age": rec.get("age"),
-            "age_band": r["age_band"],
-            "mental_status": rec.get("mental_status_triage", "alert"),
-            "chief_complaint": note[:70],
-            "ML": r["ml_point_acuity"],
-            "set": "{" + ", ".join(map(str, r["prediction_set"])) + "}" if r["prediction_set"] else "{}",
-            "tier": r["set_tier"],
-            "rules": r["rules_acuity"],
-            "final_acuity": r["final_acuity"],
-            "senior_review": r["requires_senior_review"],
-            "floor_fired": r["rules_floor_fired"],
-        })
-    return pd.DataFrame(out)
-
-
-@st.cache_data(show_spinner=False)
-def _load_sample() -> list:
-    if not os.path.exists(DASHBOARD_SAMPLE):
+# --------------------------------------------------------------------------
+# live feed I/O
+# --------------------------------------------------------------------------
+def read_feed() -> list:
+    """All arrivals currently in the feed file (tolerant of a partial last
+    line while a producer is mid-write)."""
+    if not os.path.exists(FEED_PATH):
         return []
-    return pd.read_csv(DASHBOARD_SAMPLE).to_dict("records")
+    rows = []
+    with open(FEED_PATH, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return rows
 
 
-def _score_one(rec: dict, target_coverage: float) -> dict:
-    note = str(rec.get("note") or rec.get("chief_complaint_raw") or "")
-    return score_real_patient(rec, note=note, target_coverage=target_coverage,
-                              has_history=rec.get("has_history"))
+def append_to_feed(rec: dict):
+    os.makedirs(os.path.dirname(FEED_PATH), exist_ok=True)
+    with open(FEED_PATH, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, default=float) + "\n")
+
+
+def clear_feed():
+    if os.path.exists(FEED_PATH):
+        open(FEED_PATH, "w").close()
+    st.session_state["scores"] = {}
+    st.session_state["audited"] = set()
+
+
+def get_score(rec: dict, coverage: float) -> dict:
+    """Score-once cache per (patient, coverage); logs the automated
+    recommendation to the audit trail the first time it is produced."""
+    key = (str(rec.get("patient_id", "?")), coverage)
+    scores = st.session_state.setdefault("scores", {})
+    if key not in scores:
+        note = str(rec.get("note") or rec.get("chief_complaint_raw") or "")
+        r = score_real_patient(rec, note=note, target_coverage=coverage,
+                               has_history=rec.get("has_history"))
+        scores[key] = r
+        audited = st.session_state.setdefault("audited", set())
+        if key not in audited:
+            audit.record_real_recommendation(key[0], r)
+            audited.add(key)
+    return scores[key]
 
 
 # --------------------------------------------------------------------------
-# shared render helpers
+# render helpers
 # --------------------------------------------------------------------------
 def esi_badge(n: int) -> str:
     return f":{ESI_COLOR[n]}-badge[ESI {n} · {ESI_LABEL[n]}]"
@@ -117,7 +135,7 @@ def render_result(rec: dict, r: dict, *, key: str):
                 f"set tier: **{r['set_tier']}**"
             )
             if r["rules_floor_fired"]:
-                st.markdown(f":orange-badge[deterministic floor applied]")
+                st.markdown(":orange-badge[deterministic floor applied]")
         with right:
             st.markdown("**Conformal prediction set** "
                         f"(coverage target {r['target_coverage']:.0%})")
@@ -184,7 +202,6 @@ def _decision_form(patient_id: str, r: dict, *, key: str):
         st.error("Reducing urgency below the system recommendation requires an explicit override with a "
                  "documented reason. Nothing was written to the audit log.", icon=":material/block:")
         return
-    audit.record_real_recommendation(patient_id, r)
     entry = audit.record_override(
         patient_id=patient_id, system_acuity=r["final_acuity"], override_acuity=clinician_acuity,
         clinician_id=clinician, reason_code=reason_code if is_override else "accepted_recommendation",
@@ -192,72 +209,47 @@ def _decision_form(patient_id: str, r: dict, *, key: str):
     )
     st.success(
         f"Appended to the append-only audit trail — system ESI {r['final_acuity']} · "
-        f"clinician ESI {clinician_acuity} · **{entry['direction']}** · by {clinician}. See the Audit trail tab.",
+        f"clinician ESI {clinician_acuity} · **{entry['direction']}** · by {clinician}.",
         icon=":material/verified:",
     )
     st.toast("Audit entry written", icon=":material/check_circle:")
 
 
-def _queue_view(records_for_queue: list, scored: pd.DataFrame, capacity: int, label: str):
-    acuity_map = dict(zip(scored["patient_id"], scored["final_acuity"]))
-    uncertain = set(scored.loc[scored["tier"] != "confident", "patient_id"])
-
-    class _Rec:
-        def __init__(self, pid, t):
-            self.patient_id, self.arrival_time = pid, t
-
-    recs = [_Rec(rec["patient_id"], _t(rec.get("arrival_min", i * 3)))
-            for i, rec in enumerate(records_for_queue)]
-    hybrid_results = {pid: {"final_acuity": int(a)} for pid, a in acuity_map.items()}
-    log = simulate_queue(recs, hybrid_results, capacity=capacity, uncertain_patients=uncertain)
-
-    waits = [v["wait_time_min"] for v in log.values()]
-    breaches = [pid for pid, v in log.items() if v["breached_safe_wait"]]
-    k1, k2, k3 = st.columns(3)
-    k1.metric("avg wait", f"{sum(waits) / len(waits):.1f} min")
-    k2.metric("max wait", f"{max(waits):.0f} min")
-    k3.metric("safe-wait breaches", len(breaches))
-
-    frame = pd.DataFrame([
-        {"patient": pid, "wait_min": v["wait_time_min"], "acuity": v["acuity"],
-         "status": "breach" if v["breached_safe_wait"] else "within ceiling"}
-        for pid, v in log.items()
-    ]).sort_values(["acuity", "patient"])
-    chart = (
-        alt.Chart(frame, title=label)
-        .mark_bar()
-        .encode(
-            x=alt.X("patient:N", sort=frame["patient"].tolist(), title="patient (sorted by acuity)"),
-            y=alt.Y("wait_min:Q", title="wait to treatment bay (min)"),
-            color=alt.Color("status:N", scale=alt.Scale(domain=["within ceiling", "breach"],
-                            range=["#2e7d32", "#c62828"]), legend=alt.Legend(title=None, orient="top")),
-            tooltip=["patient", "acuity", "wait_min", "status"],
-        ).properties(height=280)
-    )
-    st.altair_chart(chart)
-    st.caption("Safe-wait ceilings (CTAS/ATS style): " +
-               ", ".join(f"ESI{k}={v}m" for k, v in SAFE_WAIT_MINUTES.items()))
-
-
 # --------------------------------------------------------------------------
-# sidebar
+# sidebar -- controls for the whole board
 # --------------------------------------------------------------------------
 with st.sidebar:
     st.markdown("### PatientTriage.ai")
     st.caption("Real-data ED triage — model trained on 80k encounters")
     st.text_input("Clinician ID", value="RN-DEMO", key="clinician_id")
-    target_coverage = st.select_slider(
-        "Conformal target coverage", options=[0.80, 0.90, 0.95], value=0.90,
+    st.select_slider(
+        "Conformal target coverage", options=[0.80, 0.90, 0.95], value=0.90, key="coverage",
         format_func=lambda x: f"{x:.0%}",
         help="Lower coverage = tighter (sometimes empty) prediction sets; empty sets escalate + require senior review.",
     )
+    st.slider("Treatment bays", min_value=2, max_value=20, value=6, key="capacity",
+              help="Fixed ED capacity used by the wait/breach projection.")
+    st.divider()
+    st.markdown("**Live feed**")
+    st.caption("Stream the mass-casualty scenario from a terminal:\n\n`python feed_bus_accident.py`")
+    if st.button("Inject 50-patient sample", icon=":material/group_add:", width="stretch"):
+        if os.path.exists(DASHBOARD_SAMPLE):
+            base = datetime.datetime.now()
+            for i, rec in enumerate(pd.read_csv(DASHBOARD_SAMPLE).to_dict("records")):
+                rec = {k: v for k, v in rec.items() if pd.notna(v)}
+                rec["arrived_at"] = (base + datetime.timedelta(minutes=i)).isoformat()
+                append_to_feed(rec)
+            st.toast("50 sample patients queued", icon=":material/check_circle:")
+        else:
+            st.warning("`data/dashboard_sample.csv` not found. Run `python data/make_dashboard_sample.py`.")
+    if st.button("Clear queue", icon=":material/delete_sweep:", width="stretch"):
+        clear_feed()
+        st.toast("Feed cleared", icon=":material/check_circle:")
     st.divider()
     st.markdown("**Jurisdiction:** US / HIPAA")
     st.caption("Audit log follows 45 CFR 164.312(b) (who / when / what, append-only); "
                "6-year retention per 45 CFR 164.316(b)(2)(i) in a real deployment.")
-    st.divider()
-    st.markdown(":red[**Prototype — not a medical device.**] `triage_acuity` is a dataset label, "
-                "not clinically validated ground truth.")
+    st.markdown(":red[**Prototype — not a medical device.**]")
 
 try:
     _md = _artifacts()["metadata"]
@@ -265,185 +257,206 @@ except Exception as exc:  # models/ missing and no data to train from
     st.error(f"Could not load the model: {exc}\n\nRun `python engine/train_and_persist.py` first.")
     st.stop()
 
-st.title("PatientTriage.ai")
-st.caption("5-class ML risk model + split-conformal prediction sets + a deterministic real-schema "
-           "safety net (`real_rules_engine.py`), combined one-directionally. All scores via `score_real_patient()`.")
 
-tab_bus, tab_queue, tab_new, tab_val, tab_audit = st.tabs(
-    ["Bus accident (demo)", "Live queue", "New patient", "Model validation", "Audit trail"]
-)
+# --------------------------------------------------------------------------
+# header + walk-in intake
+# --------------------------------------------------------------------------
+title_col, intake_col = st.columns([4, 1], vertical_alignment="bottom")
+with title_col:
+    st.title("PatientTriage.ai — live board")
+with intake_col:
+    with st.popover(":material/person_add: Add walk-in"):
+        with st.form("manual_intake", border=False):
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                age = st.number_input("Age (years)", min_value=0.0, max_value=120.0, value=45.0, step=1.0)
+                sex = st.selectbox("Sex", ["M", "F", "other / unknown"])
+                mental = st.selectbox("Mental status", MENTAL_STATES)
+                history = st.selectbox("Prior record available?", ["unknown", "yes", "no"])
+            with c2:
+                hr = st.number_input("Heart rate (bpm)", min_value=0, max_value=350, value=None)
+                rr = st.number_input("Resp rate (/min)", min_value=0, max_value=90, value=None)
+                spo2 = st.number_input("SpO2 (%)", min_value=0, max_value=100, value=None)
+                gcs = st.number_input("GCS total", min_value=3, max_value=15, value=None)
+            with c3:
+                sbp = st.number_input("Systolic BP", min_value=0, max_value=300, value=None)
+                dbp = st.number_input("Diastolic BP", min_value=0, max_value=200, value=None)
+                temp = st.number_input("Temp (°C)", min_value=25.0, max_value=45.0, value=None, step=0.1)
+                pain = st.number_input("Pain score (0–10)", min_value=0, max_value=10, value=None)
+            complaint = st.text_input("Chief complaint (free text)",
+                                      placeholder="e.g. anticoagulated, fell and hit head, no LOC")
+            conditions = st.multiselect("Known conditions", COMMON_HX)
+            if st.form_submit_button("Add to queue", icon=":material/vital_signs:", type="primary"):
+                now = datetime.datetime.now()
+                rec = {
+                    "patient_id": f"WALKIN-{now:%H%M%S}", "age": float(age), "sex": sex,
+                    "mental_status_triage": mental, "heart_rate": hr, "respiratory_rate": rr,
+                    "systolic_bp": sbp, "diastolic_bp": dbp, "spo2": spo2, "temperature_c": temp,
+                    "gcs_total": gcs, "pain_score": (-1 if pain is None else pain),
+                    "note": complaint, "chief_complaint_raw": complaint,
+                    "has_history": {"yes": True, "no": False, "unknown": None}[history],
+                    "arrived_at": now.isoformat(),
+                }
+                for cond in conditions:
+                    rec["hx_" + cond.replace(" ", "_")] = 1
+                append_to_feed(rec)
+                st.toast(f"{rec['patient_id']} added to the live queue", icon=":material/check_circle:")
+
+st.caption("Arrivals stream in from `data/live_feed.jsonl` and are scored live via `score_real_patient()` — "
+           "5-class ML + split-conformal prediction sets + the deterministic safety net, combined one-directionally.")
 
 
 # --------------------------------------------------------------------------
-# tab: bus accident (product-review demo)
+# the live board -- polls the feed, scores new arrivals, projects the queue
 # --------------------------------------------------------------------------
-with tab_bus:
-    st.subheader("Mass-casualty scenario — bus accident + one unrelated walk-in")
-    st.caption("9 crash victims arriving within 5 minutes, plus INCIDENTAL01 (unrelated abdominal pain) "
-               "mid-surge. Small ED: 6 bays.")
-    bus_scored = _score_rows(BUS_ACCIDENT_PATIENTS, "bus", target_coverage)
-    st.dataframe(
-        bus_scored, hide_index=True, width="stretch",
-        column_config={
-            "final_acuity": st.column_config.NumberColumn("final ESI"),
-            "senior_review": st.column_config.CheckboxColumn("SR"),
-            "floor_fired": st.column_config.CheckboxColumn("floor"),
-        },
-    )
-    bus03 = bus_scored.set_index("patient_id").loc["BUS03"]
-    st.info(
-        f"**BUS03** (78F, anticoagulated, minor head bump, reassuring vitals): the ML model alone predicts "
-        f"**ESI {bus03['ML']}** — the deterministic rules floor rescues it to **ESI {bus03['final_acuity']}** "
-        f"(anticoagulant-proxy Hx + head-strike → intracranial-bleed risk not visible in vitals). "
-        f"The exact under-triage failure mode reproduced on real data.",
-        icon=":material/health_and_safety:",
-    )
-    st.divider()
-    _queue_view(BUS_ACCIDENT_PATIENTS, bus_scored, capacity=6, label="Bus accident — 6 bays")
-    st.caption("Under constrained capacity, ESI-1/2 patients with tight safe-wait ceilings breach — "
-               "the concrete 'surge is a safety event' finding.")
+@st.fragment(run_every="2s")
+def live_board():
+    feed = read_feed()
+    coverage = st.session_state["coverage"]
+    capacity = st.session_state["capacity"]
 
+    if not feed:
+        st.info("Queue is empty. Stream the mass-casualty scenario with `python feed_bus_accident.py`, "
+                "add a walk-in above, or inject the 50-patient sample from the sidebar.",
+                icon=":material/airline_seat_flat:")
+        return
 
-# --------------------------------------------------------------------------
-# tab: live queue (50 real unlabelled patients)
-# --------------------------------------------------------------------------
-with tab_queue:
-    st.subheader("Live queue — 50 patients from the held-out Kaggle test set")
-    sample = _load_sample()
-    if not sample:
-        st.warning("`data/dashboard_sample.csv` not found. Run `python data/make_dashboard_sample.py`.")
-    else:
-        scored = _score_rows(sample, "sample50", target_coverage)
-        a, b, c, d = st.columns(4)
-        a.metric("patients", len(scored))
-        b.metric("ESI 1–2", int((scored["final_acuity"] <= 2).sum()))
-        c.metric("rules floor fired", int(scored["floor_fired"].sum()))
-        d.metric("senior review", int(scored["senior_review"].sum()))
+    new = [rec for rec in feed
+           if (str(rec.get("patient_id", "?")), coverage) not in st.session_state.get("scores", {})]
+    if new:
+        with st.spinner(f"Scoring {len(new)} new arrival(s)..."):
+            for rec in new:
+                get_score(rec, coverage)
+    results = {str(rec["patient_id"]): get_score(rec, coverage) for rec in feed}
 
+    # queue projection under fixed capacity (aging + uncertainty bump)
+    class _Rec:
+        def __init__(self, pid, t):
+            self.patient_id, self.arrival_time = pid, t
+
+    recs = [_Rec(str(rec["patient_id"]),
+                 datetime.datetime.fromisoformat(rec["arrived_at"]))
+            for rec in feed]
+    uncertain = {pid for pid, r in results.items() if r["set_tier"] != "confident"}
+    log = simulate_queue(recs, {pid: {"final_acuity": r["final_acuity"]} for pid, r in results.items()},
+                         capacity=capacity, uncertain_patients=uncertain)
+
+    waits = [v["wait_time_min"] for v in log.values()]
+    breaches = [pid for pid, v in log.items() if v["breached_safe_wait"]]
+
+    with st.container(horizontal=True):
+        st.metric("In queue", len(feed), border=True)
+        st.metric("ESI 1–2", sum(r["final_acuity"] <= 2 for r in results.values()), border=True)
+        st.metric("Rules floor fired", sum(r["rules_floor_fired"] for r in results.values()), border=True)
+        st.metric("Senior review", sum(r["requires_senior_review"] for r in results.values()), border=True)
+        st.metric("Avg wait", f"{sum(waits) / len(waits):.1f} min", border=True)
+        st.metric("Safe-wait breaches", len(breaches), border=True,
+                  delta=len(breaches) or None, delta_color="inverse")
+
+    by_pid = {str(rec["patient_id"]): rec for rec in feed}
+    frame = pd.DataFrame([{
+        "patient_id": pid,
+        "arrived": datetime.datetime.fromisoformat(by_pid[pid]["arrived_at"]).strftime("%H:%M"),
+        "age": by_pid[pid].get("age"),
+        "complaint": str(by_pid[pid].get("note") or by_pid[pid].get("chief_complaint_raw") or "")[:60],
+        "ML": r["ml_point_acuity"],
+        "set": "{" + ", ".join(map(str, r["prediction_set"])) + "}" if r["prediction_set"] else "{}",
+        "tier": r["set_tier"],
+        "final ESI": r["final_acuity"],
+        "wait (min)": log[pid]["wait_time_min"],
+        "breach": log[pid]["breached_safe_wait"],
+        "SR": r["requires_senior_review"],
+        "floor": r["rules_floor_fired"],
+    } for pid, r in results.items()]).sort_values(["final ESI", "arrived"]).reset_index(drop=True)
+
+    table_col, chart_col = st.columns([3, 2])
+    with table_col:
+        st.markdown("**Live queue** — select a row for the full recommendation")
         event = st.dataframe(
-            scored, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+            frame, hide_index=True, width="stretch", height=390,
+            on_select="rerun", selection_mode="single-row", key="live_queue_table",
             column_config={
-                "final_acuity": st.column_config.NumberColumn("final ESI"),
-                "senior_review": st.column_config.CheckboxColumn("SR"),
-                "floor_fired": st.column_config.CheckboxColumn("floor"),
-                "chief_complaint": st.column_config.TextColumn("chief complaint", width="large"),
+                "final ESI": st.column_config.NumberColumn("final ESI"),
+                "SR": st.column_config.CheckboxColumn("SR", help="mandatory senior review"),
+                "floor": st.column_config.CheckboxColumn("floor", help="deterministic rules floor fired"),
+                "breach": st.column_config.CheckboxColumn("breach", help="projected wait exceeds the safe ceiling"),
             },
         )
-        rows = event.selection.rows
-        if rows:
-            rec = sample[[i for i, s in enumerate(sample)
-                          if s["patient_id"] == scored.iloc[rows[0]]["patient_id"]][0]]
-            st.divider()
-            st.markdown(f"### Patient `{rec['patient_id']}`")
-            with st.expander("Intake record (what the engine receives)"):
-                st.json({k: v for k, v in rec.items() if pd.notna(v)})
-            render_result(rec, _score_one(rec, target_coverage), key=f"queue_{rec['patient_id']}")
+    with chart_col:
+        st.markdown(f"**Projected waits** — {capacity} bays, aging + uncertainty-aware")
+        chart_frame = frame[["patient_id", "wait (min)", "final ESI", "breach"]].copy()
+        chart_frame["status"] = chart_frame["breach"].map({True: "breach", False: "within ceiling"})
+        chart = (
+            alt.Chart(chart_frame)
+            .mark_bar()
+            .encode(
+                x=alt.X("patient_id:N", sort=chart_frame["patient_id"].tolist(), title=None),
+                y=alt.Y("wait (min):Q", title="wait to treatment bay (min)"),
+                color=alt.Color("status:N", scale=alt.Scale(domain=["within ceiling", "breach"],
+                                range=["#2e7d32", "#c62828"]), legend=alt.Legend(title=None, orient="top")),
+                tooltip=["patient_id", "final ESI", "wait (min)", "status"],
+            ).properties(height=330)
+        )
+        st.altair_chart(chart)
+        st.caption("Safe-wait ceilings (CTAS/ATS style): " +
+                   ", ".join(f"ESI{k}={v}m" for k, v in SAFE_WAIT_MINUTES.items()))
+
+    rows = event.selection.rows
+    if rows:
+        pid = frame.iloc[rows[0]]["patient_id"]
+        rec = by_pid[pid]
+        st.divider()
+        st.markdown(f"### Patient `{pid}`")
+        with st.expander("Intake record (what the engine receives)"):
+            st.json({k: v for k, v in rec.items() if v is not None})
+        render_result(rec, results[pid], key=f"live_{pid}")
+
+
+live_board()
+
+
+# --------------------------------------------------------------------------
+# secondary panels -- collapsed, off the live path
+# --------------------------------------------------------------------------
+val_exp = st.expander("Model validation — held-out real test set", icon=":material/analytics:",
+                      on_change="rerun")
+if val_exp.open:
+    with val_exp:
+        m = _md["metrics"]
+        st.caption(f"Trained {_md['trained_at']} · {_md['n_train']:,} train / {_md['n_calibration']:,} "
+                   f"calibration / {_md['n_test']:,} test (stratified by acuity × age band).")
+        k1, k2, k3 = st.columns(3)
+        k1.metric("exact accuracy", f"{m['exact_accuracy']:.1%}")
+        k2.metric("within one ESI level", f"{m['within_one_level_accuracy']:.1%}")
+        k3.metric("binary high-acuity (monotonic aux)", f"{m['binary_high_acuity_accuracy']:.1%}")
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**Confusion matrix** (rows = true, cols = predicted)")
+            cm = pd.DataFrame(m["confusion_matrix"],
+                              index=[f"true ESI {i}" for i in range(1, 6)],
+                              columns=[f"pred ESI {i}" for i in range(1, 6)])
+            st.dataframe(cm, width="content")
+        with right:
+            st.markdown("**Split-conformal coverage** (empirical vs. target)")
+            ct = pd.DataFrame(m["coverage_table"]).T
+            ct.index = [f"{float(i):.0%} target" for i in ct.index]
+            st.dataframe(ct, width="stretch")
+            st.caption("Empty sets escalate + require senior review, never a silent fall-through.")
+
+audit_exp = st.expander("Audit trail — append-only, 45 CFR 164.312(b) shape", icon=":material/receipt_long:",
+                        on_change="rerun")
+if audit_exp.open:
+    with audit_exp:
+        entries = audit.read_audit_trail()
+        if not entries:
+            st.info("No audit entries yet. Score arrivals or record a triage decision.", icon=":material/inbox:")
         else:
-            st.caption("Select a row to see the full recommendation, conformal set, SHAP drivers, and "
-                       "the clinician override form.")
-        st.divider()
-        _queue_view(sample, scored, capacity=10, label="Live queue — 10 bays")
-
-
-# --------------------------------------------------------------------------
-# tab: new patient (manual intake)
-# --------------------------------------------------------------------------
-with tab_new:
-    st.subheader("New patient — manual intake")
-    st.caption("Required: age, sex, mental status, chief complaint. Every vital is individually optional "
-               "(blank = not recorded). Routes through the same `score_real_patient()`.")
-    with st.form("manual_intake", border=True):
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            age = st.number_input("Age (years)", min_value=0.0, max_value=120.0, value=45.0, step=1.0)
-            sex = st.selectbox("Sex", ["M", "F", "other / unknown"])
-            mental = st.selectbox("Mental status", MENTAL_STATES)
-            history = st.selectbox("Prior record available?", ["unknown", "yes", "no"])
-        with c2:
-            hr = st.number_input("Heart rate (bpm)", min_value=0, max_value=350, value=None)
-            rr = st.number_input("Resp rate (/min)", min_value=0, max_value=90, value=None)
-            spo2 = st.number_input("SpO2 (%)", min_value=0, max_value=100, value=None)
-            gcs = st.number_input("GCS total", min_value=3, max_value=15, value=None)
-        with c3:
-            sbp = st.number_input("Systolic BP", min_value=0, max_value=300, value=None)
-            dbp = st.number_input("Diastolic BP", min_value=0, max_value=200, value=None)
-            temp = st.number_input("Temp (°C)", min_value=25.0, max_value=45.0, value=None, step=0.1)
-            pain_na = st.checkbox("Pain: unable to assess")
-            pain = st.number_input("Pain score (0–10)", min_value=0, max_value=10, value=None,
-                                   disabled=pain_na)
-        complaint = st.text_input("Chief complaint (free text)",
-                                  placeholder="e.g. anticoagulated, fell and hit head, no LOC")
-        conditions = st.multiselect("Known conditions", COMMON_HX)
-        submitted = st.form_submit_button("Score patient", icon=":material/vital_signs:", type="primary")
-
-    if submitted:
-        rec = {
-            "patient_id": "MANUAL", "age": float(age), "sex": sex,
-            "mental_status_triage": mental, "heart_rate": hr, "respiratory_rate": rr,
-            "systolic_bp": sbp, "diastolic_bp": dbp, "spo2": spo2, "temperature_c": temp,
-            "gcs_total": gcs, "pain_score": (-1 if pain_na or pain is None else pain),
-            "note": complaint, "chief_complaint_raw": complaint,
-            "has_history": {"yes": True, "no": False, "unknown": None}[history],
-        }
-        for cond in conditions:
-            rec["hx_" + cond.replace(" ", "_")] = 1
-        st.session_state["manual_rec"] = rec
-
-    if st.session_state.get("manual_rec"):
-        rec = st.session_state["manual_rec"]
-        st.divider()
-        render_result(rec, _score_one(rec, target_coverage), key="manual")
-
-
-# --------------------------------------------------------------------------
-# tab: model validation
-# --------------------------------------------------------------------------
-with tab_val:
-    st.subheader("Model validation — held-out real test set")
-    m = _md["metrics"]
-    st.caption(f"Trained {_md['trained_at']} · {_md['n_train']:,} train / {_md['n_calibration']:,} "
-               f"calibration / {_md['n_test']:,} test (stratified by acuity × age band).")
-    k1, k2, k3 = st.columns(3)
-    k1.metric("exact accuracy", f"{m['exact_accuracy']:.1%}")
-    k2.metric("within one ESI level", f"{m['within_one_level_accuracy']:.1%}")
-    k3.metric("binary high-acuity (monotonic aux)", f"{m['binary_high_acuity_accuracy']:.1%}")
-
-    st.markdown("**Confusion matrix** (rows = true, cols = predicted)")
-    cm = pd.DataFrame(m["confusion_matrix"],
-                      index=[f"true ESI {i}" for i in range(1, 6)],
-                      columns=[f"pred ESI {i}" for i in range(1, 6)])
-    st.dataframe(cm, width="content")
-    st.caption("Errors are almost entirely between adjacent classes (within-one-level ≈ 99.8%).")
-
-    st.markdown("**Split-conformal coverage** (empirical vs. target on the test set)")
-    ct = pd.DataFrame(m["coverage_table"]).T
-    ct.index = [f"{float(i):.0%} target" for i in ct.index]
-    st.dataframe(ct, width="stretch")
-    st.info("At the 80% target ≈ 9% of predictions are an **empty set** — no class clears the bar. "
-            "Those route to escalate + mandatory senior review, never a silent fall-through.",
-            icon=":material/info:")
-
-
-# --------------------------------------------------------------------------
-# tab: audit trail
-# --------------------------------------------------------------------------
-with tab_audit:
-    st.subheader("Audit trail")
-    st.caption(f"Append-only JSON-lines — 45 CFR 164.312(b) shape. File: `{os.path.basename(audit.LOG_PATH)}`")
-    entries = audit.read_audit_trail()
-    top = st.columns([1, 2, 4], vertical_alignment="bottom")
-    if top[0].button("Refresh", icon=":material/refresh:"):
-        st.rerun()
-    if not entries:
-        st.info("No audit entries yet. Record a triage decision on the Bus accident, Live queue, or "
-                "New patient tab.", icon=":material/inbox:")
-    else:
-        pids = sorted({e.get("patient_id", "") for e in entries if e.get("patient_id")})
-        pick = top[1].selectbox("Filter by patient", ["All patients"] + pids)
-        df = pd.DataFrame(entries)
-        if pick != "All patients":
-            df = df[df["patient_id"] == pick]
-        front = [c for c in ("timestamp", "event", "patient_id") if c in df.columns]
-        df = df[front + [c for c in df.columns if c not in front]].iloc[::-1]
-        st.dataframe(df, hide_index=True, width="stretch")
-        st.caption(f"{len(df)} of {len(entries)} entries shown.")
+            pids = sorted({e.get("patient_id", "") for e in entries if e.get("patient_id")})
+            pick = st.selectbox("Filter by patient", ["All patients"] + pids)
+            df = pd.DataFrame(entries)
+            if pick != "All patients":
+                df = df[df["patient_id"] == pick]
+            front = [c for c in ("timestamp", "event", "patient_id") if c in df.columns]
+            df = df[front + [c for c in df.columns if c not in front]].iloc[::-1]
+            st.dataframe(df, hide_index=True, width="stretch")
+            st.caption(f"{len(df)} of {len(entries)} entries shown · file: `{os.path.basename(audit.LOG_PATH)}`")
