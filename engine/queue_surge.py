@@ -20,10 +20,36 @@ from engine import audit
 SAFE_WAIT_MINUTES = {1: 0, 2: 10, 3: 30, 4: 60, 5: 120}
 SERVICE_MINUTES = {1: 45, 2: 35, 3: 25, 4: 15, 5: 10}
 
+# aging: every AGING_MINUTES_PER_STEP waited, effective priority improves by
+# one AGING_STEP (fraction of an ESI level), capped at AGING_MAX_STEPS so a
+# long-waiting low-acuity patient can eventually queue-jump a same-tier
+# patient who just arrived, but can never out-rank a genuinely more urgent
+# level -- prevents starvation without ever overriding true acuity.
+AGING_MINUTES_PER_STEP = 20
+AGING_STEP = 0.3
+AGING_MAX_STEPS = 3  # caps aging's effect at 0.9 of one ESI level
 
-def simulate_queue(records, hybrid_results, capacity=10, time_compression=1.0):
+# a patient whose ML/rules layers disagree widely (wide or empty conformal
+# set) gets queued sooner without changing the ACUITY LABEL that gets
+# charted/audited -- keeps "what we believe" (the label) separate from
+# "how we prioritize" (queue order)
+UNCERTAINTY_QUEUE_BONUS = 0.5
+
+
+def _effective_priority(acuity: int, arrival_min: float, now: float, is_uncertain: bool = False) -> float:
+    wait = max(0.0, now - arrival_min)
+    aging = min(wait / AGING_MINUTES_PER_STEP, AGING_MAX_STEPS) * AGING_STEP
+    uncertainty = UNCERTAINTY_QUEUE_BONUS if is_uncertain else 0.0
+    return acuity - aging - uncertainty
+
+
+def simulate_queue(records, hybrid_results, capacity=10, time_compression=1.0, uncertain_patients=None):
     """time_compression < 1 compresses arrival spacing to simulate higher volume
-    over the same window (e.g. 1/3 for 3x surge)."""
+    over the same window (e.g. 1/3 for 3x surge). uncertain_patients is an
+    optional set of patient_ids whose conformal prediction set was wide or
+    empty -- they get queued sooner via UNCERTAINTY_QUEUE_BONUS without
+    their charted acuity label changing."""
+    uncertain_patients = uncertain_patients or set()
     base = min(r.arrival_time for r in records)
     arrivals = sorted(
         ((r.arrival_time - base).total_seconds() / 60.0 * time_compression, r.patient_id)
@@ -44,7 +70,9 @@ def simulate_queue(records, hybrid_results, capacity=10, time_compression=1.0):
             free_idx = next((i for i, ft in enumerate(server_free_at) if ft <= now + 1e-9), None)
             if free_idx is None:
                 break
-            waiting.sort(key=lambda w: (w[0], w[1]))
+            waiting.sort(key=lambda w: (
+                _effective_priority(w[0], w[1], now, w[2] in uncertain_patients), w[1]
+            ))
             acuity, arr_t, pid = waiting.pop(0)
             wait_time = now - arr_t
             svc = SERVICE_MINUTES[acuity]
@@ -55,6 +83,7 @@ def simulate_queue(records, hybrid_results, capacity=10, time_compression=1.0):
                 "acuity": acuity,
                 "safe_wait_ceiling_min": SAFE_WAIT_MINUTES[acuity],
                 "breached_safe_wait": wait_time > SAFE_WAIT_MINUTES[acuity],
+                "queued_via_uncertainty_bonus": pid in uncertain_patients,
             }
 
     while events:
