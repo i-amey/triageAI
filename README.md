@@ -85,6 +85,9 @@ patient_triage_ai/
     real_scorer.py              score_real_patient()  — the single entry point
     train_and_persist.py        train once -> models/*.joblib
     validate.py                 full validation harness -> docs/VALIDATION_REPORT.md
+    train_final_submission.py   retrains on ALL 80,000 labelled rows (no held-out split)
+                                and predicts test.csv -> submission.csv; separate from
+                                train_and_persist.py, which keeps models/ conformal-valid
     bus_accident_scenario.py    scripted mass-casualty demo (via score_real_patient)
     queue_surge.py              priority queue + aging + uncertainty bump + surge
     nlp_assertion.py            pyConTextNLP assertion-aware red-flag extraction
@@ -100,7 +103,8 @@ patient_triage_ai/
   feed_bus_accident.py          streams the mass-casualty scenario into data/live_feed.jsonl
                                 in real time, for app.py's live board to pick up and score
   demo.py                       real-data CLI walkthrough
-  submission.csv                test.csv patient_id -> predicted triage_acuity (engine/validate.py)
+  submission.csv                test.csv patient_id -> predicted triage_acuity, from the model
+                                trained on all 80,000 rows (engine/train_final_submission.py)
   requirements.txt
   LICENSE
 ```
@@ -124,6 +128,9 @@ python feed_bus_accident.py             # second terminal: streams the bus-accid
                                         # into the live queue, scored arrival by arrival
 python demo.py                          # CLI walkthrough
 pytest                                  # 60 tests (real-scorer tests skip without data/ or models/)
+
+python engine/validate.py --cv          # full validation report -> docs/VALIDATION_REPORT.md
+python engine/train_final_submission.py # retrain on ALL 80,000 rows, predict test.csv -> submission.csv
 ```
 
 `models/` is gitignored; rebuild it from the CSVs with `train_and_persist.py`.
@@ -142,6 +149,8 @@ Full writeup — per-class/per-band breakdowns, Mondrian conformal coverage, 5-f
 | Split-conformal empirical coverage @ 80 / 90 / 95% target | 79.8% / 89.6% / 95.1% |
 | Empty prediction sets @ 80% target | **8.8%** → escalate + mandatory senior review |
 | Stratified split | 47,993 train / 15,995 calibration / 16,012 test |
+
+**Two models, two purposes.** The numbers above come from the **operational model** (`engine/train_and_persist.py` → `models/`) — trained on 60% of `train.csv` so 20% can stay disjoint for conformal calibration and 20% for held-out reporting; this is what the live dashboard, `demo.py`, and the bus-accident scenario use. `submission.csv` instead comes from a **separate final-submission model** (`engine/train_final_submission.py`) trained on **all 80,000** labelled rows for maximum data efficiency, then applied to `test.csv`'s 20,000 rows — the standard "validate via CV, retrain on everything" competition workflow. It has no conformal sets (no calibration split was held back) and its expected accuracy is the 5-fold CV estimate (0.848 ± 0.002), not a fresh held-out number. The two models agree on 95.1% of `test.csv` predictions — consistent with the CV's tight variance.
 
 **NLP assertion layer** (`engine/nlp_assertion.py`, 300 synthetic notes / 3,000 checks): **95.9%** accuracy vs. **82.5%** for a negation-blind regex baseline. Every one of the pyConText layer's residual "errors" is the deliberate *uncertain → still counts as present* choice — zero genuine negation / historical / family misclassifications.
 
@@ -183,7 +192,7 @@ pytest    # 60 tests
 ## Known limitations
 
 - **`triage_acuity` is a dataset label, not clinically validated ground truth.** Not a medical device.
-- **The deterministic rules floor over-fires when applied to `chief_complaint_raw`.** [docs/VALIDATION_REPORT.md](docs/VALIDATION_REPORT.md) (§A5/B5) measured this directly: on the templated training-corpus complaint field it fires on ~60–67% of patients (all toward more urgent) and collapses full-pipeline accuracy from 0.845 to 0.309 via over-triage. It is correctly scoped for a rich hand-written nurse note — see the BUS03 rescue — but should not run in bulk against `chief_complaint_raw`; `submission.csv` therefore uses the ML point prediction, not the full pipeline. Every threshold and the 1:10 cost ratio are prototype placeholders pending a real hospital's stated risk tolerance.
+- **The deterministic rules floor over-fires when applied to `chief_complaint_raw`.** [docs/VALIDATION_REPORT.md](docs/VALIDATION_REPORT.md) (§A5/B5) measured this directly: on the templated training-corpus complaint field it fires on ~60–67% of patients (all toward more urgent) and collapses full-pipeline accuracy from 0.845 to 0.309 via over-triage. It is correctly scoped for a rich hand-written nurse note — see the BUS03 rescue — but should not run in bulk against `chief_complaint_raw`; `submission.csv` therefore uses the ML point prediction (from `engine/train_final_submission.py`, trained on all 80,000 labelled rows), not the full pipeline. Every threshold and the 1:10 cost ratio are prototype placeholders pending a real hospital's stated risk tolerance.
 - `chief_complaint_raw` in the training corpus is templated (~5,000 short strings); the assertion-aware NLP layer is built for the richer free-text a nurse types at intake, and is applied there.
 - **Static-snapshot data.** Real longitudinal deterioration monitoring is represented only by the queue-sim re-assessment triggers and a scripted worsening example, not a true time series (roadmap: a multi-timepoint trend layer).
 - Queue-aging constants (`AGING_MINUTES_PER_STEP`, `AGING_STEP`, `UNCERTAINTY_QUEUE_BONUS`) are tuned by inspection, not clinically validated.
