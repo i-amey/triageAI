@@ -129,7 +129,7 @@ def render_result(rec: dict, r: dict, *, key: str):
                 {"ESI": [str(k) for k in sorted(r["class_probabilities"])],
                  "probability": [r["class_probabilities"][k] for k in sorted(r["class_probabilities"])]}
             )
-            st.bar_chart(probs, x="ESI", y="probability", height=170, color=alt.value("#1e88e5"))
+            st.bar_chart(probs, x="ESI", y="probability", height=170, color="#1e88e5")
 
     c1, c2 = st.columns(2)
     with c1:
