@@ -7,14 +7,13 @@ patient. Scores everyone with the real trained model + conformal
 prediction, then runs the aging-enhanced queue under constrained capacity
 (simulating a small ED suddenly absorbing a crash).
 
-Uses a minimal explicit safety floor (GCS<=8 -> ESI1) rather than the
-full rules_engine.py, since that module currently operates on the
-synthetic PatientRecord/free-text schema, not the real CSV schema --
-wiring rules_engine.py to operate on real-schema fields (and to the real
-chief-complaint text a nurse would type) is part of what Claude Code
-still needs to do, tracked in the addendum spec. This script validates
-the ML + conformal + aging-queue path end to end, which is the part that
-doesn't depend on that integration.
+The deterministic safety floor is engine/real_rules_engine.py -- the full
+Part 1 rules_engine.py red-flag logic adapted to the real CSV schema
+(GCS<=8 -> ESI 1, anticoagulant-proxy Hx + head-strike mechanism -> ESI 2,
+age-stratified vitals, life-threat / emergent patterns in the nurse note
+via pyConTextNLP). Every patient's final acuity is
+resolve_acuity(ml_point, conformal_set, safety_floor=rules_acuity) --
+the same single path the dashboard uses.
 """
 
 import os
@@ -24,6 +23,7 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from engine.real_ml_pipeline import run as train_real_pipeline, FEATURE_COLUMNS, classify_gcs, MENTAL_STATUS_SEVERITY
 from engine.conformal import resolve_acuity, SET_CONFIDENT
+from engine.real_rules_engine import real_rules_acuity
 from mapie.classification import SplitConformalClassifier
 from engine.queue_surge import simulate_queue, summarize
 
@@ -158,25 +158,30 @@ if __name__ == "__main__":
 
     uncertain_patients = set()
     senior_review_patients = set()
-    print(f"\n{'ID':14} {'age':>4} {'ML':>3} {'set':>10} {'GCS':>4} {'final':>5} {'tier':>18} {'SR':>3}  note")
+    print(f"\n{'ID':14} {'ML':>3} {'set':>13} {'rules':>6} {'final':>6} {'tier':>18} {'SR':>3}  note")
     final_acuities = {}
     for i, p in enumerate(BUS_ACCIDENT_PATIENTS):
         pid = p["patient_id"]
         set_members = [classes[j] for j in range(len(classes)) if y_sets[i, j]]
         ml_point = int(y_pred[i])
-        gcs_floor = 1 if p["gcs_total"] is not None and p["gcs_total"] <= 8 else None
-        # STEP 2: single resolution path -- min() of ml/set/floor, then
+        # STEP 3: the deterministic safety floor is the full real-schema rules
+        # engine (GCS<=8 -> ESI 1, anticoag Hx + head-strike -> ESI 2, age-
+        # stratified vitals, ...), not just a bare GCS check.
+        rules = real_rules_acuity(p, note=p["note"])
+        # STEP 2: single resolution path -- min() of ml/set/rules-floor, then
         # tier-driven one-directional escalation. An EMPTY set is the most
         # severe tier (escalate + requires_senior_review), never a fallthrough.
-        res = resolve_acuity(ml_point, set_members, safety_floor=gcs_floor)
+        res = resolve_acuity(ml_point, set_members, safety_floor=rules["acuity"])
         final_acuities[pid] = res["final_acuity"]
         if res["set_tier"] != SET_CONFIDENT or res["escalated_for_uncertainty"]:
             uncertain_patients.add(pid)
         if res["requires_senior_review"]:
             senior_review_patients.add(pid)
-        print(f"{pid:14} {ml_point:3} {str(set_members) if set_members else 'EMPTY':>10} "
-              f"{str(gcs_floor) if gcs_floor else '-':>4} {res['final_acuity']:5} {res['set_tier']:>18} "
+        print(f"{pid:14} {ml_point:3} {str(set_members) if set_members else 'EMPTY':>13} "
+              f"{rules['acuity']:6} {res['final_acuity']:6} {res['set_tier']:>18} "
               f"{'YES' if res['requires_senior_review'] else '-':>3}  {p['note'][:34]}")
+        if rules["acuity"] < ml_point:
+            print(f"{'':18}rules floor fired: {rules['reasons'][-1]}")
 
     if senior_review_patients:
         print(f"\n  mandatory senior review (empty conformal set): {sorted(senior_review_patients)}")
