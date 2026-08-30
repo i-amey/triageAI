@@ -31,6 +31,11 @@ data/patient_history.csv
 data/chief_complaints.csv
 data/sample_submission.csv
 
+# Local-only working files, not part of the published project
+PatientTriage_ai_solution.zip
+compass_artifact_*.md
+PatientTriageAI_*.md
+
 # OS / editor
 .DS_Store
 Thumbs.db

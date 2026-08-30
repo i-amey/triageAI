@@ -66,7 +66,7 @@ Three layers, combined one-directionally — nothing can push the recommendation
 ## Repository layout
 
 ```
-patient_triage_ai/
+triageAI/                       (repo root)
   data/
     real_data_loader.py         join train/history/complaints; rebins age band;
                                 stratified disjoint train/calibration/test split
