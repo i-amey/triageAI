@@ -36,6 +36,13 @@ PatientTriage_ai_solution.zip
 compass_artifact_*.md
 PatientTriageAI_*.md
 
+# Generated prediction outputs -- not committed. Rebuild with:
+#   submission.csv               python engine/train_final_submission.py
+#   cv_predictions*.csv          python engine/cv_predictions.py
+submission.csv
+cv_predictions.csv
+cv_predictions_detailed.csv
+
 # OS / editor
 .DS_Store
 Thumbs.db

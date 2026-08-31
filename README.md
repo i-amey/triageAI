@@ -110,9 +110,8 @@ triageAI/                       (repo root)
                                 data/live_feed.jsonl from a terminal (the dashboard's own
                                 "Start bus-accident replay" button is the usual path)
   demo.py                       real-data CLI walkthrough
-  submission.csv                test.csv predictions -- two columns, patient_id + score (1-5),
-                                20,000 rows, from the model trained on all 80,000 labelled
-                                rows (engine/train_final_submission.py)
+                                (submission.csv is a generated output, not committed --
+                                 rebuild with engine/train_final_submission.py)
   requirements.txt
   run.bat / run.sh              one-click launcher (venv, deps, train, tests, demo, dashboard)
   LICENSE
