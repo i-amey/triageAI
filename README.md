@@ -85,6 +85,8 @@ triageAI/                       (repo root)
     real_scorer.py              score_real_patient()  — the single entry point
     train_and_persist.py        train once -> models/*.joblib
     validate.py                 full validation harness -> docs/VALIDATION_REPORT.md
+    cv_predictions.py           out-of-fold CV predictions for every labelled patient
+                                (verifiable against true labels; test.csv has none)
     train_final_submission.py   retrains on ALL 80,000 labelled rows (no held-out split)
                                 and predicts test.csv -> submission.csv; separate from
                                 train_and_persist.py, which keeps models/ conformal-valid
@@ -103,8 +105,9 @@ triageAI/                       (repo root)
   feed_bus_accident.py          streams the mass-casualty scenario into data/live_feed.jsonl
                                 in real time, for app.py's live board to pick up and score
   demo.py                       real-data CLI walkthrough
-  submission.csv                test.csv patient_id -> predicted triage_acuity, from the model
-                                trained on all 80,000 rows (engine/train_final_submission.py)
+  submission.csv                test.csv predictions -- two columns, patient_id + score (1-5),
+                                20,000 rows, from the model trained on all 80,000 labelled
+                                rows (engine/train_final_submission.py)
   requirements.txt
   run.bat / run.sh              one-click launcher (venv, deps, train, tests, demo, dashboard)
   LICENSE
