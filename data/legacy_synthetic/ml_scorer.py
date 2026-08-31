@@ -15,9 +15,9 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score, classification_report
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from data.legacy_synthetic.synthetic_training_corpus import generate_training_data
-from engine.features import extract_features
+from data.legacy_synthetic.features import extract_features
 from data.schema import PatientRecord
 
 _MODEL = None

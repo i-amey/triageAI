@@ -112,7 +112,9 @@ echo   Also available any time:
 echo     %PY% demo.py                       CLI walkthrough
 echo     %PY% -m pytest                     test suite
 echo     %PY% engine\validate.py --cv       full validation report
-echo     %PY% engine\train_final_submission.py   retrain on all 80k rows -> submission.csv
+REM NB: the caret escapes the ">" -- unescaped, cmd treats it as a redirect and
+REM overwrites submission.csv with this line of help text.
+echo     %PY% engine\train_final_submission.py   retrain on all 80k rows -^> submission.csv
 echo.
 echo   Re-run run.bat any time -- it skips steps that are already done.
 echo ================================================================

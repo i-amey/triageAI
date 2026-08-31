@@ -13,7 +13,7 @@ import sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sklearn.ensemble import HistGradientBoostingClassifier
-from engine.features import FEATURE_NAMES
+from data.legacy_synthetic.features import FEATURE_NAMES
 from engine import modeling
 
 # +1 = risk must be non-decreasing as feature increases

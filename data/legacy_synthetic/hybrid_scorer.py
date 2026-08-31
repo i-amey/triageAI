@@ -14,10 +14,10 @@ recommendation. Core design commitments (all directly from the case brief):
 
 import os
 import sys
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from data.schema import PatientRecord
 from engine.rules_engine import rules_based_acuity
-from engine.ml_scorer import ml_score
+from data.legacy_synthetic.ml_scorer import ml_score
 
 LOW_CONFIDENCE_THRESHOLD = 0.40
 VERY_LOW_CONFIDENCE_THRESHOLD = 0.22

@@ -117,7 +117,7 @@ def simulate_deterioration_trigger(patient, original_result):
     hybrid_score is imported lazily: it is only needed by this synthetic-path
     demo and __main__, so the live dashboard path (app.py -> simulate_queue)
     never pulls in the synthetic scorer chain."""
-    from engine.hybrid_scorer import hybrid_score
+    from data.legacy_synthetic.hybrid_scorer import hybrid_score
 
     worsened = copy.deepcopy(patient)
     # simulate a repeat check ~20 min into the wait: tachycardic, hypotensive drift, fever climbing
@@ -142,7 +142,7 @@ def simulate_deterioration_trigger(patient, original_result):
 
 if __name__ == "__main__":
     from data.synthetic_patients import load_patients
-    from engine.hybrid_scorer import hybrid_score
+    from data.legacy_synthetic.hybrid_scorer import hybrid_score
 
     audit.reset_log()
     records, meta = load_patients()

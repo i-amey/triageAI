@@ -17,8 +17,8 @@ import pytest
 
 from data.synthetic_patients import load_patients
 from engine.rules_engine import rules_based_acuity
-from engine import hybrid_scorer
-from engine.hybrid_scorer import (
+from data.legacy_synthetic import hybrid_scorer
+from data.legacy_synthetic.hybrid_scorer import (
     hybrid_score,
     VERY_LOW_CONFIDENCE_THRESHOLD,
     LOW_CONFIDENCE_THRESHOLD,

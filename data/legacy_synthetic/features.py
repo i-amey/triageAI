@@ -7,7 +7,7 @@ reason independently before being combined, so the hybrid scorer's
 
 import os
 import sys
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from data.schema import PatientRecord, AgeBand
 
 FEATURE_NAMES = [

@@ -74,8 +74,11 @@ triageAI/                       (repo root)
     schema.py                   AgeBand / Vitals / PatientRecord (shared by both paths)
     synthetic_patients.py       18-patient hand-crafted set — permanent qualitative
                                 regression fixture (pinned by tests/)
-    legacy_synthetic/           pre-real-data generation harness (corpus, text,
-                                template bank) — see its README; not on the live path
+    legacy_synthetic/           pre-real-data harness: generation machinery (corpus,
+                                text, template bank) + the Part 1 synthetic scoring
+                                pipeline (features/ml_scorer/hybrid_scorer). Superseded,
+                                not disproven — see its README for the benchmarks it
+                                still underwrites. Not on the live path.
   engine/
     real_ml_pipeline.py         5-class model, monotonic aux model, feature builders
     real_rules_engine.py        deterministic real-schema safety net (BUS03 floor)
@@ -96,8 +99,9 @@ triageAI/                       (repo root)
     cost_threshold.py           Elkan vs TunedThresholdClassifierCV (synthetic)
     cost_threshold_real.py      the same comparison on the real dataset (canonical split)
     monotonic_check.py          monotonic-constraint validation
-    thresholds.py, features.py, rules_engine.py, hybrid_scorer.py, ml_scorer.py
-                                Part 1 synthetic engine (test fixtures / reference)
+    thresholds.py, rules_engine.py
+                                age-stratified vital bands + red-flag patterns; LOAD-BEARING
+                                for the real path (real_rules_engine.py imports both)
     audit.py                    append-only JSON-lines audit log
   tests/                        pytest suite (60 tests)
   docs/VALIDATION_REPORT.md     full validation writeup (accuracy, coverage, CV, PSI)

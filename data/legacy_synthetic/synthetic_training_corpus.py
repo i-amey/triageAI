@@ -22,7 +22,7 @@ import numpy as np
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from engine.features import FEATURE_NAMES
+from data.legacy_synthetic.features import FEATURE_NAMES
 
 AGE_BAND_MIX = [
     ("pediatric", 0.15, (0.1, 12.9)),
