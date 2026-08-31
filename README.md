@@ -102,8 +102,9 @@ triageAI/                       (repo root)
   tests/                        pytest suite (60 tests)
   docs/VALIDATION_REPORT.md     full validation writeup (accuracy, coverage, CV, PSI)
   app.py                        Streamlit dashboard, single-screen live board (real model)
-  feed_bus_accident.py          streams the mass-casualty scenario into data/live_feed.jsonl
-                                in real time, for app.py's live board to pick up and score
+  feed_bus_accident.py          optional external producer -- streams the same scenario into
+                                data/live_feed.jsonl from a terminal (the dashboard's own
+                                "Start bus-accident replay" button is the usual path)
   demo.py                       real-data CLI walkthrough
   submission.csv                test.csv predictions -- two columns, patient_id + score (1-5),
                                 20,000 rows, from the model trained on all 80,000 labelled
@@ -119,7 +120,7 @@ triageAI/                       (repo root)
 
 Python 3.10+ (developed on 3.12). Place the provided `train.csv`, `test.csv`, `patient_history.csv`, `chief_complaints.csv` in `data/` (they are gitignored — ~36 MB).
 
-**Fastest path — one-click launcher.** After the CSVs are in `data/`, double-click **`run.bat`** (Windows) or run **`./run.sh`** (macOS/Linux/Git-Bash). Either script creates the venv if missing, installs dependencies, trains the model if `models/` isn't there yet, runs the test suite and `demo.py`, then launches the dashboard and streams the bus-accident scenario into it — opening your browser at the end. Every step is idempotent, so re-running it just skips whatever's already done (e.g. re-launching after the first run skips venv/install/train and goes straight to tests → demo → dashboard).
+**Fastest path — one-click launcher.** After the CSVs are in `data/`, double-click **`run.bat`** (Windows) or run **`./run.sh`** (macOS/Linux/Git-Bash). Either script creates the venv if missing, installs dependencies, trains the model if `models/` isn't there yet, runs the test suite and `demo.py`, then launches the dashboard and opens your browser. The queue starts empty — press **Start bus-accident replay** in the sidebar to watch the 10 mass-casualty patients arrive one at a time, each scored on arrival with the queue re-projected every 2 seconds. Every step is idempotent, so re-running it just skips whatever's already done (e.g. re-launching after the first run skips venv/install/train and goes straight to tests → demo → dashboard).
 
 Or step by step:
 
@@ -131,9 +132,10 @@ pip install -r requirements.txt
 python engine/train_and_persist.py     # once -> models/*.joblib (~90 s)
 python data/make_dashboard_sample.py   # once -> data/dashboard_sample.csv (committed)
 
-streamlit run app.py                    # single-screen live board (queue / validation / audit)
-python feed_bus_accident.py             # second terminal: streams the bus-accident scenario
-                                        # into the live queue, scored arrival by arrival
+streamlit run app.py                    # single-screen live board -- press "Start bus-accident
+                                        # replay" in the sidebar to watch the 10 mass-casualty
+                                        # patients arrive one at a time, scored on arrival
+python feed_bus_accident.py             # optional: drive the same feed from a second terminal
 python demo.py                          # CLI walkthrough
 pytest                                  # 60 tests (real-scorer tests skip without data/ or models/)
 
@@ -222,7 +224,7 @@ pytest    # 60 tests
 
 ## Demo video
 
-_To be recorded._ Planned walkthrough: `python demo.py` end-to-end, then `streamlit run app.py` with `python feed_bus_accident.py` running alongside it — watch the mass-casualty scenario stream into the live board arrival by arrival (BUS03's anticoag rescue, BUS07's breach under surge), drill into a patient (conformal set, SHAP drivers), trigger an empty-set → senior-review case, record a clinician override, add a walk-in, then expand the Model validation and Audit trail panels.
+_To be recorded._ Planned walkthrough: `python demo.py` end-to-end, then `streamlit run app.py` — press **Start bus-accident replay** and watch the mass-casualty scenario arrive on the live board one patient at a time (BUS03's anticoag rescue, BUS07's breach under surge), drill into a patient (conformal set, SHAP drivers), trigger an empty-set → senior-review case, record a clinician override, add a walk-in, then expand the Model validation and Audit trail panels.
 
 _(link here once recorded)_
 

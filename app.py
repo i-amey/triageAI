@@ -20,6 +20,7 @@ import datetime
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -30,6 +31,7 @@ import streamlit as st
 from engine.real_scorer import score_real_patient, load_artifacts
 from engine.real_ml_pipeline import HX_COLUMNS
 from engine.queue_surge import simulate_queue, SAFE_WAIT_MINUTES
+from engine.bus_accident_scenario import BUS_ACCIDENT_PATIENTS
 from engine import audit
 
 FEED_PATH = os.path.join(os.path.dirname(__file__), "data", "live_feed.jsonl")
@@ -84,6 +86,53 @@ def clear_feed():
         open(FEED_PATH, "w").close()
     st.session_state["scores"] = {}
     st.session_state["audited"] = set()
+    st.session_state["demo"] = None
+
+
+# --------------------------------------------------------------------------
+# in-app mass-casualty replay
+#
+# The board polls the feed every 2s; this releases the scripted bus-accident
+# patients into that feed one at a time as their scenario minute comes due,
+# so arrivals genuinely appear live and the queue/scores recalculate on each
+# one -- rather than the whole cohort being present the moment the page opens.
+#
+# `arrived_at` carries SCENARIO time (demo start + arrival_min minutes), not
+# replay wall-clock, so the queue projection reproduces the validated waits
+# and breaches from engine/bus_accident_scenario.py at any replay speed.
+# --------------------------------------------------------------------------
+def start_demo(seconds_per_scenario_minute: float):
+    clear_feed()
+    st.session_state["demo"] = {
+        "scenario_start": datetime.datetime.now(),
+        "t0": time.monotonic(),
+        "speed": float(seconds_per_scenario_minute),
+        "released": [],
+        "done": False,
+    }
+
+
+def release_due_arrivals():
+    """Append any scripted patients whose arrival time has come. Called at the
+    top of every board refresh; cheap and idempotent."""
+    demo = st.session_state.get("demo")
+    if not demo or demo["done"]:
+        return
+    elapsed = time.monotonic() - demo["t0"]
+    released = set(demo["released"])
+    for p in sorted(BUS_ACCIDENT_PATIENTS, key=lambda x: x["arrival_min"]):
+        if p["patient_id"] in released:
+            continue
+        if p["arrival_min"] * demo["speed"] <= elapsed:
+            rec = dict(p)
+            rec["arrived_at"] = (
+                demo["scenario_start"] + datetime.timedelta(minutes=p["arrival_min"])
+            ).isoformat()
+            append_to_feed(rec)
+            released.add(p["patient_id"])
+    demo["released"] = sorted(released)
+    demo["done"] = len(released) == len(BUS_ACCIDENT_PATIENTS)
+    st.session_state["demo"] = demo
 
 
 def get_score(rec: dict, coverage: float) -> dict:
@@ -230,8 +279,31 @@ with st.sidebar:
     st.slider("Treatment bays", min_value=2, max_value=20, value=6, key="capacity",
               help="Fixed ED capacity used by the wait/breach projection.")
     st.divider()
-    st.markdown("**Live feed**")
-    st.caption("Stream the mass-casualty scenario from a terminal:\n\n`python feed_bus_accident.py`")
+    st.markdown("**Mass-casualty demo**")
+    _demo = st.session_state.get("demo")
+    _total = len(BUS_ACCIDENT_PATIENTS)
+    if _demo and not _demo["done"]:
+        _n = len(_demo["released"])
+        st.progress(_n / _total, text=f"Arriving live — {_n} of {_total}")
+        if st.button("Stop replay", icon=":material/stop:", width="stretch"):
+            st.session_state["demo"] = None
+            st.rerun()
+    else:
+        if _demo and _demo["done"]:
+            st.caption(f"Replay complete — all {_total} arrived. Start again to replay.")
+        st.select_slider(
+            "Replay speed", options=[2.0, 4.0, 6.0, 10.0], value=4.0, key="demo_speed",
+            format_func=lambda s: f"{s:g}s per scenario minute",
+            help="Scenario spans 7 minutes of arrivals; at 4s/min the surge builds over ~28s.",
+        )
+        if st.button("Start bus-accident replay", icon=":material/play_arrow:",
+                     width="stretch", type="primary"):
+            start_demo(st.session_state["demo_speed"])
+            st.rerun()
+    st.caption("Clears the queue, then streams the 10 scripted arrivals in one at a time — "
+               "each scored on arrival, queue re-projected every 2s.")
+    st.divider()
+    st.markdown("**Other input**")
     if st.button("Inject 50-patient sample", icon=":material/group_add:", width="stretch"):
         if os.path.exists(DASHBOARD_SAMPLE):
             base = datetime.datetime.now()
@@ -311,14 +383,21 @@ st.caption("Arrivals stream in from `data/live_feed.jsonl` and are scored live v
 # --------------------------------------------------------------------------
 @st.fragment(run_every="2s")
 def live_board():
+    release_due_arrivals()   # let any scripted arrival whose minute has come into the feed
     feed = read_feed()
     coverage = st.session_state["coverage"]
     capacity = st.session_state["capacity"]
 
+    demo = st.session_state.get("demo")
+    if demo and not demo["done"]:
+        st.info(f"**Mass-casualty replay running** — {len(demo['released'])} of "
+                f"{len(BUS_ACCIDENT_PATIENTS)} arrived. Each new patient is scored on arrival and "
+                f"the queue is re-projected every 2 seconds.", icon=":material/emergency:")
+
     if not feed:
-        st.info("Queue is empty. Stream the mass-casualty scenario with `python feed_bus_accident.py`, "
-                "add a walk-in above, or inject the 50-patient sample from the sidebar.",
-                icon=":material/airline_seat_flat:")
+        st.info("Queue is empty. Press **Start bus-accident replay** in the sidebar to watch the "
+                "mass-casualty scenario arrive live, add a walk-in above, or inject the "
+                "50-patient sample.", icon=":material/airline_seat_flat:")
         return
 
     new = [rec for rec in feed

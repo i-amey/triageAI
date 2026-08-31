@@ -88,22 +88,25 @@ echo [7/8] Running the CLI walkthrough (demo.py)...
 echo.
 
 REM ---- 8. launch the live dashboard + stream the bus-accident demo into it ----
-echo [8/8] Launching the live dashboard + streaming the bus-accident demo...
+echo [8/8] Launching the live dashboard...
+REM start with an empty queue so the mass-casualty replay can be watched arriving live
+if exist "data\live_feed.jsonl" del /q "data\live_feed.jsonl"
 start "PatientTriage.ai -- dashboard (close this window to stop it)" "%PY%" -m streamlit run app.py
 
-REM give the server a few seconds to come up before feeding it / opening the browser
+REM give the server a few seconds to come up before opening the browser
 ping -n 7 127.0.0.1 >nul
-
-start "PatientTriage.ai -- bus-accident live feed" "%PY%" feed_bus_accident.py
 start "" http://localhost:8501
 
 echo.
 echo ================================================================
 echo   Dashboard:  http://localhost:8501
 echo.
-echo   Two extra windows just opened:
-echo     - the Streamlit server        (close it to stop the dashboard)
-echo     - the bus-accident live feed  (streams 10 patients in, then exits)
+echo   The queue starts EMPTY. In the dashboard sidebar press
+echo     "Start bus-accident replay"
+echo   to watch the 10 mass-casualty patients arrive one at a time --
+echo   each scored on arrival, queue re-projected every 2 seconds.
+echo.
+echo   (One extra window opened: the Streamlit server. Close it to stop.)
 echo.
 echo   Also available any time:
 echo     %PY% demo.py                       CLI walkthrough

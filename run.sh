@@ -69,12 +69,13 @@ echo "[6/8] Running the test suite (sanity check)..."
 echo "[7/8] Running the CLI walkthrough (demo.py)..."
 "$PY" demo.py
 
-# ---- 8. launch the live dashboard + stream the bus-accident demo into it ----
-echo "[8/8] Launching the live dashboard + streaming the bus-accident demo..."
+# ---- 8. launch the live dashboard ----
+echo "[8/8] Launching the live dashboard..."
+# start with an empty queue so the mass-casualty replay can be watched arriving live
+rm -f data/live_feed.jsonl
 "$PY" -m streamlit run app.py --server.headless true > streamlit.log 2>&1 &
 DASH_PID=$!
 sleep 6
-"$PY" feed_bus_accident.py &
 
 ( command -v xdg-open >/dev/null 2>&1 && xdg-open http://localhost:8501 >/dev/null 2>&1 ) \
     || ( command -v open >/dev/null 2>&1 && open http://localhost:8501 ) \
@@ -84,6 +85,11 @@ echo
 echo "================================================================"
 echo "  Dashboard:  http://localhost:8501   (PID $DASH_PID, log: streamlit.log)"
 echo "  Stop it with:  kill $DASH_PID"
+echo
+echo "  The queue starts EMPTY. In the sidebar press"
+echo "    \"Start bus-accident replay\""
+echo "  to watch the 10 mass-casualty patients arrive one at a time --"
+echo "  each scored on arrival, queue re-projected every 2 seconds."
 echo
 echo "  Also available any time:"
 echo "    $PY demo.py                              CLI walkthrough"
