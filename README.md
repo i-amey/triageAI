@@ -112,6 +112,16 @@ triageAI/                       (repo root)
   demo.py                       real-data CLI walkthrough
                                 (submission.csv is a generated output, not committed --
                                  rebuild with engine/train_final_submission.py)
+  patienttriage-demo.html       presentation deck 1 -- concept, ground-level impact,
+                                project overview, architecture (11 scenes, ~68 s autoplay)
+  patienttriage-ai-layer-demo (1).html
+                                presentation deck 2 -- inside the AI layer: conformal
+                                coverage receipts, ConText vs regex, monotonic
+                                constraints, the BUS03 / TG-02 worked examples
+  patienttriage-business-impact.html
+                                presentation deck 3 -- business impact: error-cost
+                                asymmetry, the 24h simulation priced in bay-hours and
+                                waits, day-one value, deployment path
   requirements.txt
   run.bat / run.sh              one-click launcher (venv, deps, train, tests, demo, dashboard)
   LICENSE
@@ -247,9 +257,21 @@ pytest    # 102 tests
 
 ---
 
+## Presentation decks
+
+Three self-contained HTML decks (open in any browser, no server needed) share one visual system and animate their own scenes. Controls on each: **Play** for autoplay, space/→ next, ← prev, `p` play/pause, `r` restart, and `?s=N` in the URL jumps straight to scene N.
+
+| Deck | Covers | Autoplay |
+|---|---|---|
+| [patienttriage-demo.html](patienttriage-demo.html) | The concept and ground-level stakes (crowding–mortality, the ESI-3 pile-up measured from `train.csv`), a patient's journey through the system, what changes on the floor, the project's data scale, and the architecture on one slide | ~68 s |
+| [patienttriage-ai-layer-demo (1).html](<patienttriage-ai-layer-demo (1).html>) | Inside the AI layer: the two independent layers, conformal coverage promised-vs-measured, ConText 6/6 vs regex 3/6, monotonic-constraint violations (106 → 0 at equal accuracy), `resolve_acuity()`, and the BUS03 / TG-02 worked examples | ~56 s |
+| [patienttriage-business-impact.html](patienttriage-business-impact.html) | Business impact: the 1:10 error-cost asymmetry, the Epic Sepsis production failure as the case for hybrid, and the §15 shift simulation's trade-off priced in bay-hours (~150/day) and waits — plus day-one value and a shadow → assisted → scale deployment path | ~57 s |
+
+Chart series colours were validated for colourblind separation and contrast against the deck surface. Every figure on the slides traces to a measured number in this repo ([docs/VALIDATION_REPORT.md](docs/VALIDATION_REPORT.md), the shift simulation) except two cited externals: Wong et al. *JAMA Intern Med* 2021 and the crowding–mortality literature (Richardson *MJA* 2006; Guttmann *BMJ* 2011).
+
 ## Demo video
 
-_To be recorded._ Planned walkthrough: `python demo.py` end-to-end, then `streamlit run app.py` — press **Start replay** on the Mass-casualty demo tab (40 casualties) and watch the scenario arrive on the live board one patient at a time (BUS03's anticoag rescue, BUS07's breach under surge), drill into a patient (decision path, conformal set, SHAP drivers, regex-vs-ConText view), simulate repeat vitals on BUS05 (ESI 3 → 2, audited), flip the ×3 arrival-volume stress, trigger an empty-set → senior-review case, record a clinician override, add a walk-in on the New patient tab, then open the Model validation and Audit trail tabs.
+_To be recorded._ Planned walkthrough: the three presentation decks, then `streamlit run app.py` — press **Start replay** on the Mass-casualty demo tab (40 casualties) and watch the scenario arrive on the live board one patient at a time (BUS03's anticoag rescue), drill into a patient (decision path, conformal set, SHAP drivers, regex-vs-ConText view), flip the ×3 arrival-volume stress, then open the Model validation and Audit trail tabs.
 
 _(link here once recorded)_
 

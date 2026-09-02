@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PatientTriage.ai — Inside the AI Layer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --purple:#A100FF; --purple-deep:#7500C0;
+  --ink:#150822; --ink2:#1D0E30; --panel:#241338; --panel2:#2C1846;
+  --line:rgba(255,255,255,.09);
+  --text:#F4EEFC; --text-dim:#B3A3C9;
+  --danger:#FF4D6D; --warn:#FFB648; --good:#31E6AC;
+  --chart-purple:#A100FF; --chart-teal:#0B9C70; --chart-amber:#C07C0C; --chart-neutral:#6E5E85;
+  --mono:'IBM Plex Mono', ui-monospace, 'SF Mono', Consolas, monospace;
+  --sans:'IBM Plex Sans','Segoe UI',Helvetica,Arial,sans-serif;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;height:100%;}
+body{
+  min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  font-family:var(--sans); color:var(--text); padding:30px 16px;
+  background:
+    radial-gradient(1200px 700px at 15% -5%, rgba(161,0,255,.18), transparent 60%),
+    radial-gradient(900px 650px at 95% 105%, rgba(117,0,192,.20), transparent 55%),
+    var(--ink);
+}
+.stage{width:100%;max-width:1080px;display:flex;flex-direction:column;gap:14px;}
+
+.frame{position:relative;background:linear-gradient(180deg,var(--panel),var(--ink2));border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 40px 90px -30px rgba(0,0,0,.7);}
+.framebar{display:flex;align-items:center;justify-content:space-between;padding:16px 24px;border-bottom:1px solid var(--line);}
+.brand{display:flex;align-items:center;gap:9px;font-weight:600;font-size:15px;}
+.brand .sep{color:var(--text-dim);font-weight:400;}
+.brand .sub{color:var(--text-dim);font-weight:400;font-size:13px;}
+.scene-tag{font-family:var(--mono);font-size:11px;color:var(--text-dim);letter-spacing:.6px;}
+
+.viewport{position:relative;height:490px;}
+.scene{position:absolute;inset:0;padding:26px 30px 6px;opacity:0;pointer-events:none;transition:opacity .4s ease;overflow:auto;}
+.scene.active{opacity:1;pointer-events:auto;animation:sceneIn .5s ease both;}
+@keyframes sceneIn{from{opacity:0;transform:translateY(6px) scale(.995);}to{opacity:1;transform:none;}}
+
+.caption{padding:15px 24px 22px;font-size:14.5px;color:var(--text-dim);border-top:1px solid var(--line);min-height:20px;}
+
+.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:2px 4px;}
+.controls button{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:9px 14px;font-family:var(--sans);font-size:13px;cursor:pointer;}
+.controls button:hover{border-color:rgba(161,0,255,.55);}
+.controls button.primary{background:var(--purple);border-color:var(--purple);color:#fff;font-weight:600;}
+.dots{display:flex;gap:6px;margin-left:4px;}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--line);}
+.dot.on{background:var(--purple);}
+.hint{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-dim);}
+.clock{font-family:var(--mono);font-size:12px;color:var(--text-dim);}
+
+/* shared */
+.h1{font-size:21px;font-weight:600;margin:0 0 4px;}
+.sub{color:var(--text-dim);font-size:13.5px;margin:0 0 16px;max-width:740px;}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;}
+.mono{font-family:var(--mono);}
+.tiny{font-size:11.5px;color:var(--text-dim);}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:12px;font-weight:600;font-family:var(--mono);}
+.pill.high{background:rgba(255,77,109,.15);color:var(--danger);}
+.pill.mod{background:rgba(255,182,72,.15);color:var(--warn);}
+.pill.low{background:rgba(49,230,172,.15);color:var(--good);}
+.pill.neutral{background:rgba(255,255,255,.08);color:var(--text-dim);}
+.chip{display:inline-block;padding:4px 9px;border-radius:7px;background:rgba(255,255,255,.06);border:1px solid var(--line);font-size:11.5px;font-family:var(--mono);margin:3px 6px 3px 0;color:var(--text-dim);}
+.statrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;}
+.srcnote{margin-top:10px;font-size:10.5px;color:var(--text-dim);opacity:.75;font-family:var(--mono);}
+
+/* reveal helper */
+.rv{opacity:0;transform:translateY(6px);transition:all .45s ease;}
+.rv.show{opacity:1;transform:none;}
+
+/* charts (validated palette: #A100FF / #0B9C70 / #C07C0C on #241338) */
+.hchart{margin-top:14px;max-width:620px;}
+.hrow{display:flex;align-items:center;gap:10px;margin-bottom:8px;}
+.hrow .hlab{width:150px;font-size:12px;color:var(--text-dim);flex-shrink:0;text-align:right;}
+.hrow .htrack{flex:1;height:12px;background:rgba(255,255,255,.06);border-radius:0 4px 4px 0;position:relative;}
+.hrow .hfill{height:100%;border-radius:0 4px 4px 0;width:0;transition:width .9s ease;position:relative;}
+.hrow .hfill.purple{background:var(--chart-purple);}
+.hrow .hfill.teal{background:var(--chart-teal);}
+.hrow .hfill.amber{background:var(--chart-amber);}
+.hrow .hfill.neutral{background:var(--chart-neutral);}
+.hrow .hval{font-family:var(--mono);font-size:12px;color:var(--text);width:130px;flex-shrink:0;white-space:nowrap;}
+.htick{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--text);opacity:.85;}
+.legendrow{display:flex;gap:16px;margin-top:10px;flex-wrap:wrap;}
+.lg{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--text-dim);}
+.lg .sw{width:10px;height:10px;border-radius:3px;}
+
+/* Scene 1: encounter + split */
+.enc-card{max-width:420px;}
+.enc-row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed var(--line);font-size:13px;}
+.enc-row:last-child{border-bottom:none;}
+.enc-row .k{color:var(--text-dim);}
+.two-lanes{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;}
+.lane-box{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--panel2);}
+.lane-box h5{margin:0 0 4px;font-size:12.5px;letter-spacing:.4px;}
+.lane-box.ml h5{color:var(--purple);}
+.lane-box.rules h5{color:var(--good);}
+.independence{text-align:center;font-family:var(--mono);font-size:11px;color:var(--text-dim);margin-top:10px;}
+
+/* flow */
+.flow-row{display:flex;align-items:center;gap:14px;margin-top:14px;flex-wrap:wrap;}
+.flow-node{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:150px;}
+.flow-node .lab{font-size:11px;color:var(--text-dim);letter-spacing:.4px;}
+.flow-node .val{font-weight:600;margin-top:4px;font-size:14px;}
+.flow-arrow{color:var(--text-dim);font-size:20px;}
+.badge-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;}
+.badge{font-size:11px;padding:4px 10px;border-radius:999px;background:rgba(161,0,255,.14);color:var(--purple);border:1px solid rgba(161,0,255,.3);}
+
+/* set chips */
+.setrow{display:flex;gap:14px;margin-top:14px;flex-wrap:wrap;}
+.setcard{border-radius:12px;padding:11px 14px;border:1px solid var(--line);background:var(--panel2);min-width:150px;}
+.setcard .stag{font-family:var(--mono);font-size:13px;font-weight:600;}
+.setcard .sdesc{font-size:11.5px;color:var(--text-dim);margin-top:4px;}
+.setcard.good{border-color:rgba(49,230,172,.4);} .setcard.good .stag{color:var(--good);}
+.setcard.warn{border-color:rgba(255,182,72,.4);} .setcard.warn .stag{color:var(--warn);}
+.setcard.bad{border-color:rgba(255,77,109,.4);} .setcard.bad .stag{color:var(--danger);}
+
+/* rules checklist */
+.rules{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:8px;max-width:560px;}
+.rules li{display:flex;justify-content:space-between;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 14px;font-size:12.6px;}
+.chk{font-family:var(--mono);color:var(--good);font-weight:700;font-size:12px;}
+
+/* decision tree */
+.formula{background:var(--ink2);border:1px solid var(--line);border-radius:10px;padding:12px 16px;font-size:13px;margin-top:14px;display:inline-block;}
+.tree{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-top:16px;}
+.tbranch{border-radius:12px;padding:13px 14px;border:1px solid var(--line);background:var(--panel2);}
+.tbranch .thead{font-weight:600;font-size:13px;margin-bottom:3px;}
+.tbranch .tdesc{font-size:11.5px;color:var(--text-dim);margin-bottom:9px;min-height:30px;}
+.tbranch.good{border-color:rgba(49,230,172,.4);}
+.tbranch.warn{border-color:rgba(255,182,72,.4);}
+.tbranch.bad{border-color:rgba(255,77,109,.4);}
+.invariant-note{margin-top:16px;font-size:12.5px;color:var(--text-dim);border-left:2px solid var(--purple);padding-left:12px;}
+
+/* worked examples */
+.ex-patient{font-size:13.5px;margin-bottom:16px;}
+.ex-patient b{color:var(--text);}
+.ex-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
+.ex-pill{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:150px;font-size:12px;line-height:1.5;}
+.ex-pill b{font-size:15px;}
+.ex-pill.ml b{color:var(--purple);}
+.ex-pill.rules b{color:var(--good);}
+.ex-pill.rulesnone b{color:var(--text-dim);}
+.ex-combiner{background:var(--ink2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:190px;}
+.ex-arrow{color:var(--text-dim);font-size:20px;}
+.ex-final{border-radius:12px;padding:14px 18px;text-align:center;min-width:120px;font-size:12px;}
+.ex-final b{display:block;font-size:20px;margin-top:2px;}
+.ex-final.high{background:rgba(255,77,109,.14);border:1px solid var(--danger);color:var(--danger);}
+.ex-truth{margin-top:14px;font-size:12px;color:var(--text-dim);}
+
+/* fanout */
+.entry-box{background:var(--purple);color:#fff;border-radius:12px;padding:14px 20px;display:inline-block;font-weight:600;font-family:var(--mono);font-size:13px;margin-top:6px;}
+.fan{display:flex;gap:14px;margin-top:22px;flex-wrap:wrap;}
+.fan-node{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-family:var(--mono);font-size:12px;color:var(--text-dim);}
+
+/* close */
+.close-wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;}
+.close-wrap .tag{font-size:20px;font-weight:600;max-width:600px;line-height:1.45;}
+.close-wrap .sub2{margin-top:12px;color:var(--text-dim);font-size:13px;max-width:520px;}
+.close-wrap .brandmark{margin-top:18px;color:var(--text-dim);font-family:var(--mono);font-size:12px;}
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <div class="frame">
+    <div class="framebar">
+      <div class="brand">
+        <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M2 12h4l2-7 4 14 2-7h8" stroke="#A100FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        PatientTriage.ai <span class="sep">/</span> <span class="sub">Inside the AI Layer</span>
+      </div>
+      <div class="scene-tag" id="sceneTag">SCENE 1 / 10 — ONE ENCOUNTER, TWO LAYERS</div>
+    </div>
+
+    <div class="viewport" id="viewport">
+
+      <!-- 1 -->
+      <section class="scene" data-n="1">
+        <div class="h1">One encounter, two independent layers</div>
+        <div class="sub">Everything the system reads at intake, before any scoring happens.</div>
+        <div class="card enc-card">
+          <div class="enc-row"><span class="k">Age / vitals</span><span class="v mono">HR, BP, RR, SpO₂, Temp</span></div>
+          <div class="enc-row"><span class="k">GCS / mental status</span><span class="v mono">present</span></div>
+          <div class="enc-row"><span class="k">History flags</span><span class="v mono">hx_* (25 flags)</span></div>
+          <div class="enc-row"><span class="k">Nurse note</span><span class="v mono">free text</span></div>
+        </div>
+        <div class="two-lanes rv" data-d="1">
+          <div class="lane-box ml"><h5>ML risk layer</h5><span class="tiny">real_ml_pipeline.py</span></div>
+          <div class="lane-box rules"><h5>Deterministic safety net</h5><span class="tiny">real_rules_engine.py</span></div>
+        </div>
+        <div class="independence rv" data-d="2">neither file imports the other — verified from the imports, not the docs</div>
+      </section>
+
+      <!-- 2 ML layer -->
+      <section class="scene" data-n="2">
+        <div class="h1">The ML risk layer</div>
+        <div class="sub">A calibrated 5-class gradient-boosting model estimates acuity from the feature vector — and its accuracy is measured three independent ways.</div>
+        <div class="flow-row">
+          <div class="flow-node"><div class="lab">MODEL</div><div class="val">HistGradientBoosting</div><div class="tiny">5-class · trained on 47,993 encounters</div></div>
+          <div class="flow-arrow">→</div>
+          <div class="flow-node"><div class="lab">OUTPUT</div><div class="val">ML point prediction</div><div class="tiny">ESI 1–5</div></div>
+        </div>
+        <div class="badge-row">
+          <span class="badge">history-masking augmentation</span>
+          <span class="badge">monotonic aux model (binary high-acuity)</span>
+        </div>
+        <div class="statrow">
+          <span class="chip">held-out 16,012: <b style="color:var(--text)">84.53%</b> exact · <b style="color:var(--text)">99.79%</b> within-1</span>
+          <span class="chip">5-fold CV: 84.77% ± 0.22%</span>
+          <span class="chip">out-of-fold over all 80k: 84.70%</span>
+          <span class="chip">QWK 0.926</span>
+        </div>
+        <div class="srcnote">three ways so no single lucky split can flatter the number</div>
+      </section>
+
+      <!-- 3 conformal -->
+      <section class="scene" data-n="3">
+        <div class="h1">Split-conformal uncertainty — with receipts</div>
+        <div class="sub">The point prediction is wrapped in a calibrated <i>set</i> of plausible acuity levels. Conformal coverage is a statistical guarantee — so we measured whether it actually holds.</div>
+        <div class="setrow">
+          <div class="setcard good"><div class="stag">{4}</div><div class="sdesc">singleton — confident</div></div>
+          <div class="setcard warn"><div class="stag">{3,4}</div><div class="sdesc">multi-class — ambiguous</div></div>
+          <div class="setcard bad"><div class="stag">{ }</div><div class="sdesc">empty — nothing fits target coverage</div></div>
+        </div>
+        <div class="hchart" id="covChart">
+          <div class="hrow"><span class="hlab">80% target</span><div class="htrack"><div class="hfill purple" data-w="79.8"></div><div class="htick" style="left:80%"></div></div><span class="hval">79.8%</span></div>
+          <div class="hrow"><span class="hlab">90% target</span><div class="htrack"><div class="hfill purple" data-w="89.6"></div><div class="htick" style="left:90%"></div></div><span class="hval">89.6%</span></div>
+          <div class="hrow"><span class="hlab">95% target</span><div class="htrack"><div class="hfill purple" data-w="95.1"></div><div class="htick" style="left:95%"></div></div><span class="hval">95.1%</span></div>
+          <div class="legendrow"><span class="lg"><span class="sw" style="background:var(--chart-purple)"></span>measured coverage</span><span class="lg"><span class="sw" style="background:var(--text);width:2px;border-radius:0"></span>promised target</span></div>
+        </div>
+        <div class="srcnote">measured on the held-out calibration-disjoint split · empty sets @80%: 8.8% → auto-escalate + senior review</div>
+      </section>
+
+      <!-- 4 rules -->
+      <section class="scene" data-n="4">
+        <div class="h1">The deterministic safety net</div>
+        <div class="sub">Hospital-approved rules, running independently of the model — including clinical NLP that understands negation and context, not just keywords.</div>
+        <ul class="rules">
+          <li>GCS ≤ 8 <span class="chk">→ ESI 1 floor</span></li>
+          <li>Age-stratified critical vital bands <span class="chk">→ floor by severity</span></li>
+          <li>Anticoagulant history + head-strike <span class="chk">→ at least ESI 2</span></li>
+          <li>Life-threat language in the nurse note (ConText NLP) <span class="chk">→ floor by finding</span></li>
+        </ul>
+        <div class="hchart" style="max-width:520px;">
+          <div class="hrow"><span class="hlab">ConText NLP</span><div class="htrack"><div class="hfill purple" data-w="100"></div></div><span class="hval">6 / 6 correct</span></div>
+          <div class="hrow"><span class="hlab">regex keywords</span><div class="htrack"><div class="hfill neutral" data-w="50"></div></div><span class="hval">3 / 6 correct</span></div>
+        </div>
+        <div class="srcnote">six nurse-note phrasings with negation/uncertainty ("denies chest pain", "no LOC") — keyword matching gets half of them wrong</div>
+      </section>
+
+      <!-- 5 monotonic (NEW) -->
+      <section class="scene" data-n="5">
+        <div class="h1">Physiology is monotonic — so the model must be too</div>
+        <div class="sub">Worse vitals must never lower predicted risk. We swept 25 near-decision-boundary patients, degrading one vital at a time, and counted every violation.</div>
+        <div class="hchart" id="monoChart">
+          <div class="hrow"><span class="hlab">Heart rate sweep</span><div class="htrack"><div class="hfill amber" data-w="72"></div></div><span class="hval">31 violations</span></div>
+          <div class="hrow"><span class="hlab"></span><div class="htrack"><div class="hfill teal" data-w="1.5"></div></div><span class="hval">0</span></div>
+          <div class="hrow" style="margin-top:6px;"><span class="hlab">Resp. rate sweep</span><div class="htrack"><div class="hfill amber" data-w="74"></div></div><span class="hval">32 violations</span></div>
+          <div class="hrow"><span class="hlab"></span><div class="htrack"><div class="hfill teal" data-w="1.5"></div></div><span class="hval">0</span></div>
+          <div class="hrow" style="margin-top:6px;"><span class="hlab">SpO₂ sweep</span><div class="htrack"><div class="hfill amber" data-w="100"></div></div><span class="hval">43 violations</span></div>
+          <div class="hrow"><span class="hlab"></span><div class="htrack"><div class="hfill teal" data-w="1.5"></div></div><span class="hval">0</span></div>
+          <div class="legendrow"><span class="lg"><span class="sw" style="background:var(--chart-amber)"></span>unconstrained model</span><span class="lg"><span class="sw" style="background:var(--chart-teal)"></span>with monotonic constraints</span></div>
+        </div>
+        <div class="srcnote">same 99.48% accuracy either way — the constraint costs nothing and removes every violation</div>
+      </section>
+
+      <!-- 6 combiner -->
+      <section class="scene" data-n="6">
+        <div class="h1">resolve_acuity() — where the layers meet</div>
+        <div class="sub">One function joins them. It can only ever pull the recommendation toward more urgent.</div>
+        <div class="formula mono">base = min( ML point, min(prediction set), rules floor )</div>
+        <div class="tree">
+          <div class="tbranch good"><div class="thead">Singleton set</div><div class="tdesc">Model is confident</div><span class="pill low">trust base</span></div>
+          <div class="tbranch warn"><div class="thead">2+ classes</div><div class="tdesc">Ambiguous</div><span class="pill mod">escalate 1 level</span></div>
+          <div class="tbranch bad"><div class="thead">Empty set</div><div class="tdesc">Nothing fits target coverage</div><span class="pill high">escalate + senior review</span></div>
+        </div>
+        <div class="invariant-note">Escalation is one-directional and floored at ESI 1 — the result can move toward more urgent, never less. This invariant is machine-verified on every run.</div>
+      </section>
+
+      <!-- 7 worked example BUS03 -->
+      <section class="scene" data-n="7">
+        <div class="h1">Worked example — BUS03</div>
+        <div class="ex-patient">78F · anticoagulated (coagulopathy + atrial fibrillation) · minor head bump · <b>reassuring vitals</b></div>
+        <div class="ex-row" id="ex1row">
+          <div class="ex-pill ml rv" data-d="0">ML point<br><b>ESI 4</b><br><span class="tiny">77% confidence · set {4} confident</span></div>
+          <div class="ex-pill rules rv" data-d="1">Rules floor<br><b>ESI 2</b><br><span class="tiny">anticoag + head-strike fired</span></div>
+          <div class="ex-arrow rv" data-d="2">→</div>
+          <div class="ex-combiner rv" data-d="2">
+            <div class="tiny mono">base = min(4, 4, 2) = 2</div>
+            <div class="tiny">singleton set → trust</div>
+          </div>
+          <div class="ex-arrow rv" data-d="3">→</div>
+          <div class="ex-final high rv" data-d="3">FINAL<b>ESI 2</b></div>
+        </div>
+        <div class="ex-truth rv" data-d="4">The model is confident, wrong, and the uncertainty machinery doesn't flag her at all. <b style="color:var(--text)">Conformal prediction is not a substitute for a deterministic safety rule</b> — this patient is the proof. (The deployed Epic Sepsis Model failed exactly this way: 33% sensitivity in external validation — Wong et al., JAMA Intern Med 2021.)</div>
+      </section>
+
+      <!-- 8 worked example TG -->
+      <section class="scene" data-n="8">
+        <div class="h1">Worked example — TG-02JZQRF9X</div>
+        <div class="ex-patient">Real labelled encounter, held-out split · used only to check the pipeline against a ground-truth label</div>
+        <div class="ex-row" id="ex2row">
+          <div class="ex-pill ml rv" data-d="0">ML point<br><b>ESI 4</b><br><span class="tiny">set {3,4} ambiguous</span></div>
+          <div class="ex-pill rulesnone rv" data-d="1">Rules floor<br><b>—</b><br><span class="tiny">no rule fires (ESI 5 baseline)</span></div>
+          <div class="ex-arrow rv" data-d="2">→</div>
+          <div class="ex-combiner rv" data-d="2">
+            <div class="tiny mono">base = min(4, 3, 5) = 3</div>
+            <div class="tiny">2-class set → escalate 1</div>
+          </div>
+          <div class="ex-arrow rv" data-d="3">→</div>
+          <div class="ex-final high rv" data-d="3">FINAL<b>ESI 2</b></div>
+        </div>
+        <div class="ex-truth rv" data-d="4">True label: ESI 3. Here the rules layer stays silent — the conformal set's uncertainty is the only signal doing the work. Two different failure modes, two different nets.</div>
+      </section>
+
+      <!-- 9 single entry point + rigor -->
+      <section class="scene" data-n="9">
+        <div class="h1">One entry point, pinned by tests</div>
+        <div class="sub">Every consumer calls the same function — there is deliberately no second scoring path, so nothing you saw today can drift from what ships.</div>
+        <div class="entry-box">score_real_patient()</div>
+        <div class="fan">
+          <div class="fan-node">app.py — five-tab dashboard</div>
+          <div class="fan-node">demo.py — CLI walkthrough</div>
+          <div class="fan-node">bus_accident_scenario.py</div>
+          <div class="fan-node">24h shift simulation</div>
+        </div>
+        <div class="statrow">
+          <span class="chip"><b style="color:var(--text)">102/102</b> automated tests passing</span>
+          <span class="chip">BUS03's rescue is itself a pinned test</span>
+          <span class="chip">escalation-only invariant asserted end-to-end</span>
+        </div>
+      </section>
+
+      <!-- 10 close -->
+      <section class="scene" data-n="10">
+        <div class="close-wrap">
+          <div class="tag">Two layers that don't trust each other by default —<br>and one rule for when they disagree: escalate.</div>
+          <div class="sub2">Nothing moves a recommendation toward less urgent, except an explicit, logged clinician override.</div>
+          <div class="brandmark">PATIENTTRIAGE.AI · ENGINE INTERNALS</div>
+        </div>
+      </section>
+
+    </div>
+    <div class="caption" id="caption"></div>
+  </div>
+
+  <div class="controls">
+    <button id="prevBtn">‹ Prev</button>
+    <button id="playBtn" class="primary">Play</button>
+    <button id="nextBtn">Next ›</button>
+    <button id="restartBtn">Restart</button>
+    <div class="dots" id="dots"></div>
+    <div class="clock" id="clock">00:00</div>
+    <div class="hint">space/→ next · ← prev · p play · r restart</div>
+  </div>
+</div>
+
+<script>
+const scenes = [
+  {tag:"ONE ENCOUNTER, TWO LAYERS", caption:"Every field the engine can see at intake, before either layer runs.", dur:4800},
+  {tag:"ML RISK LAYER", caption:"84.5% exact, 99.8% within one level — measured three independent ways.", dur:5200},
+  {tag:"SPLIT-CONFORMAL UNCERTAINTY", caption:"Promised coverage vs measured coverage — the guarantee holds.", dur:5800},
+  {tag:"DETERMINISTIC SAFETY NET", caption:"Hard clinical rules + NLP that understands negation, not just keywords.", dur:5600},
+  {tag:"MONOTONIC CONSTRAINTS", caption:"106 physiological violations in the unconstrained model. Zero in ours. Same accuracy.", dur:6000},
+  {tag:"RESOLVE_ACUITY()", caption:"One combiner, three inputs, escalation-only.", dur:5600},
+  {tag:"WORKED EXAMPLE — BUS03", caption:"The rules floor rescues a confident, wrong model.", dur:6600},
+  {tag:"WORKED EXAMPLE — TG-02JZQRF9X", caption:"The conformal set's uncertainty does the work instead.", dur:6200},
+  {tag:"SINGLE ENTRY POINT", caption:"Dashboard, CLI, simulation and 102 tests all call the same function.", dur:4800},
+  {tag:"THE INVARIANT", caption:"When in doubt, escalate.", dur:5000},
+];
+
+const els = document.querySelectorAll(".scene");
+const sceneTag = document.getElementById("sceneTag");
+const caption = document.getElementById("caption");
+const dotsWrap = document.getElementById("dots");
+const clockEl = document.getElementById("clock");
+let idx = 0, playing = false, autoTimer = null, subTimers = [];
+let seconds = 0;
+
+scenes.forEach(()=>{const d=document.createElement("div");d.className="dot";dotsWrap.appendChild(d);});
+
+function clearSubTimers(){subTimers.forEach(t=>clearTimeout(t));subTimers=[];}
+
+function revealIn(scope, gap){
+  const items = scope.querySelectorAll(".rv");
+  items.forEach(el=>el.classList.remove("show"));
+  items.forEach(el=>{
+    const d = parseInt(el.dataset.d||"0",10);
+    subTimers.push(setTimeout(()=>el.classList.add("show"), 200 + d*gap));
+  });
+}
+
+function growBars(scope){
+  scope.querySelectorAll(".hfill").forEach((b,i)=>{
+    b.style.width="0";
+    subTimers.push(setTimeout(()=>{b.style.width=b.dataset.w+"%";}, 300+i*150));
+  });
+}
+
+function onEnter(n){
+  clearSubTimers();
+  const scope = document.querySelector('.scene[data-n="'+n+'"]');
+  if(n===1) revealIn(scope, 500);
+  if(n===3) growBars(scope);
+  if(n===4) growBars(scope);
+  if(n===5) growBars(scope);
+  if(n===7) revealIn(scope, 500);
+  if(n===8) revealIn(scope, 500);
+}
+
+function render(){
+  els.forEach(el=>el.classList.toggle("active", parseInt(el.dataset.n)===idx+1));
+  sceneTag.textContent = "SCENE "+(idx+1)+" / "+scenes.length+" — "+scenes[idx].tag;
+  caption.textContent = scenes[idx].caption;
+  [...dotsWrap.children].forEach((d,i)=>d.classList.toggle("on", i===idx));
+  onEnter(idx+1);
+}
+
+function goTo(i){ idx = ((i % scenes.length)+scenes.length) % scenes.length; render(); }
+
+function scheduleAuto(){
+  clearTimeout(autoTimer);
+  if(!playing) return;
+  autoTimer = setTimeout(()=>{
+    if(idx===scenes.length-1){ playing=false; setPlayLabel(); return; }
+    goTo(idx+1); scheduleAuto();
+  }, scenes[idx].dur);
+}
+function setPlayLabel(){ document.getElementById("playBtn").textContent = playing ? "Pause" : "Play"; }
+
+document.getElementById("nextBtn").onclick = ()=>{ playing=false; setPlayLabel(); clearTimeout(autoTimer); goTo(idx+1); };
+document.getElementById("prevBtn").onclick = ()=>{ playing=false; setPlayLabel(); clearTimeout(autoTimer); goTo(idx-1); };
+document.getElementById("restartBtn").onclick = ()=>{ playing=false; setPlayLabel(); clearTimeout(autoTimer); goTo(0); seconds=0; };
+document.getElementById("playBtn").onclick = ()=>{ playing=!playing; setPlayLabel(); if(playing) scheduleAuto(); else clearTimeout(autoTimer); };
+
+document.addEventListener("keydown",(e)=>{
+  if(e.key==="ArrowRight"||e.key===" "){ e.preventDefault(); document.getElementById("nextBtn").click(); }
+  if(e.key==="ArrowLeft"){ document.getElementById("prevBtn").click(); }
+  if(e.key.toLowerCase()==="p"){ document.getElementById("playBtn").click(); }
+  if(e.key.toLowerCase()==="r"){ document.getElementById("restartBtn").click(); }
+});
+
+setInterval(()=>{
+  seconds++;
+  const m=Math.floor(seconds/60), s=seconds%60;
+  clockEl.textContent=(m<10?"0"+m:m)+":"+(s<10?"0"+s:s);
+},1000);
+
+const startScene = parseInt(new URLSearchParams(location.search).get("s")||"1",10);
+if(startScene>1 && startScene<=scenes.length) idx = startScene-1;
+render();
+</script>
+</body>
+</html>

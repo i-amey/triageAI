@@ -64,8 +64,8 @@ ESI_LABEL = {1: "Resuscitation", 2: "Emergent", 3: "Urgent", 4: "Less urgent", 5
 # .streamlit/config.toml so badges, alerts and charts agree.
 ESI_COLOR = {1: "red", 2: "orange", 3: "yellow", 4: "green", 5: "blue"}
 ESI_HEX = {1: "#E8102F", 2: "#FF7A00", 3: "#FFD500", 4: "#00B140", 5: "#0072CE"}
-VIOLET = "#6C3BF5"        # "the system acted" -- never an acuity
-INK = "#0E1420"           # near-black, used for chart rules and breach outlines
+VIOLET = "#7C1FFF"        # "the system acted" -- never an acuity
+INK = "#170A38"           # near-black, used for chart rules and breach outlines
 
 MENTAL_STATES = ["alert", "confused", "drowsy", "agitated", "unresponsive"]
 REASON_CODES = ["clinical_judgment", "additional_history", "system_error", "other"]

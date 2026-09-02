@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PatientTriage.ai — Business Impact</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --purple:#A100FF; --purple-deep:#7500C0;
+  --ink:#150822; --ink2:#1D0E30; --panel:#241338; --panel2:#2C1846;
+  --line:rgba(255,255,255,.09);
+  --text:#F4EEFC; --text-dim:#B3A3C9;
+  --danger:#FF4D6D; --warn:#FFB648; --good:#31E6AC;
+  --chart-purple:#A100FF; --chart-teal:#0B9C70; --chart-amber:#C07C0C; --chart-neutral:#6E5E85;
+  --mono:'IBM Plex Mono', ui-monospace, 'SF Mono', Consolas, monospace;
+  --sans:'IBM Plex Sans','Segoe UI',Helvetica,Arial,sans-serif;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;height:100%;}
+body{
+  min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  font-family:var(--sans); color:var(--text); padding:30px 16px;
+  background:
+    radial-gradient(1200px 700px at 15% -5%, rgba(161,0,255,.18), transparent 60%),
+    radial-gradient(900px 650px at 95% 105%, rgba(117,0,192,.20), transparent 55%),
+    var(--ink);
+}
+.stage{width:100%;max-width:1080px;display:flex;flex-direction:column;gap:14px;}
+
+.frame{position:relative;background:linear-gradient(180deg,var(--panel),var(--ink2));border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 40px 90px -30px rgba(0,0,0,.7);}
+.framebar{display:flex;align-items:center;justify-content:space-between;padding:16px 24px;border-bottom:1px solid var(--line);}
+.brand{display:flex;align-items:center;gap:9px;font-weight:600;font-size:15px;}
+.brand .sep{color:var(--text-dim);font-weight:400;}
+.brand .sub{color:var(--text-dim);font-weight:400;font-size:13px;}
+.scene-tag{font-family:var(--mono);font-size:11px;color:var(--text-dim);letter-spacing:.6px;}
+
+.viewport{position:relative;height:490px;}
+.scene{position:absolute;inset:0;padding:26px 30px 6px;opacity:0;pointer-events:none;transition:opacity .4s ease;overflow:auto;}
+.scene.active{opacity:1;pointer-events:auto;animation:sceneIn .5s ease both;}
+@keyframes sceneIn{from{opacity:0;transform:translateY(6px) scale(.995);}to{opacity:1;transform:none;}}
+
+.caption{padding:15px 24px 22px;font-size:14.5px;color:var(--text-dim);border-top:1px solid var(--line);min-height:20px;}
+
+.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:2px 4px;}
+.controls button{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:9px 14px;font-family:var(--sans);font-size:13px;cursor:pointer;}
+.controls button:hover{border-color:rgba(161,0,255,.55);}
+.controls button.primary{background:var(--purple);border-color:var(--purple);color:#fff;font-weight:600;}
+.dots{display:flex;gap:6px;margin-left:4px;}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--line);}
+.dot.on{background:var(--purple);}
+.hint{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-dim);}
+.clock{font-family:var(--mono);font-size:12px;color:var(--text-dim);}
+
+/* shared */
+.h1{font-size:21px;font-weight:600;margin:0 0 4px;}
+.sub{color:var(--text-dim);font-size:13.5px;margin:0 0 16px;max-width:760px;}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;}
+.mono{font-family:var(--mono);}
+.tiny{font-size:11.5px;color:var(--text-dim);}
+.chip{display:inline-block;padding:4px 9px;border-radius:7px;background:rgba(255,255,255,.06);border:1px solid var(--line);font-size:11.5px;font-family:var(--mono);margin:3px 6px 3px 0;color:var(--text-dim);}
+.statrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;}
+.srcnote{margin-top:12px;font-size:10.5px;color:var(--text-dim);opacity:.75;font-family:var(--mono);}
+.rv{opacity:0;transform:translateY(6px);transition:all .45s ease;}
+.rv.show{opacity:1;transform:none;}
+.keyline{margin-top:14px;font-size:13.5px;border-left:2px solid var(--purple);padding-left:12px;max-width:700px;line-height:1.55;}
+.keyline b{color:var(--purple);}
+
+/* charts (validated palette: #A100FF / #0B9C70 / #C07C0C on #241338) */
+.hchart{margin-top:16px;max-width:680px;}
+.hrow{display:flex;align-items:center;gap:10px;margin-bottom:9px;}
+.hrow .hlab{width:170px;font-size:12px;color:var(--text-dim);flex-shrink:0;text-align:right;}
+.hrow .htrack{flex:1;height:13px;background:rgba(255,255,255,.06);border-radius:0 4px 4px 0;position:relative;}
+.hrow .hfill{height:100%;border-radius:0 4px 4px 0;width:0;transition:width .9s ease;}
+.hrow .hfill.purple{background:var(--chart-purple);}
+.hrow .hfill.teal{background:var(--chart-teal);}
+.hrow .hval{font-family:var(--mono);font-size:12px;color:var(--text);width:150px;flex-shrink:0;white-space:nowrap;}
+.htick{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--text);opacity:.9;}
+.hticklab{position:absolute;top:-20px;transform:translateX(-50%);font-family:var(--mono);font-size:10px;color:var(--text-dim);white-space:nowrap;}
+.legendrow{display:flex;gap:16px;margin-top:10px;flex-wrap:wrap;}
+.lg{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--text-dim);}
+.lg .sw{width:10px;height:10px;border-radius:3px;}
+
+/* scene 1: asymmetry */
+.asym{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:6px;}
+.acard{border-radius:12px;padding:16px;border:1px solid var(--line);background:var(--panel2);}
+.acard.under{border-color:rgba(255,77,109,.5);}
+.acard.over{border-color:rgba(255,182,72,.5);}
+.acard h5{margin:0 0 6px;font-size:13px;letter-spacing:.4px;}
+.acard.under h5{color:var(--danger);}
+.acard.over h5{color:var(--warn);}
+.acard p{margin:0;font-size:12.4px;color:var(--text-dim);line-height:1.55;}
+.acard .cost{font-family:var(--mono);font-size:20px;font-weight:600;margin-top:10px;}
+.acard.under .cost{color:var(--danger);}
+.acard.over .cost{color:var(--warn);}
+
+/* scene 2: miss */
+.miss2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:6px;}
+.mcard{border-radius:12px;padding:16px;border:1px solid var(--line);background:var(--panel2);}
+.mcard h5{margin:0 0 6px;font-size:13px;}
+.mcard.bad h5{color:var(--danger);}
+.mcard.good h5{color:var(--good);}
+.mcard p{margin:0;font-size:12.4px;color:var(--text-dim);line-height:1.55;}
+.mcard .bignum{font-family:var(--mono);font-size:26px;font-weight:600;margin:8px 0 2px;}
+.mcard.bad .bignum{color:var(--danger);}
+.mcard.good .bignum{color:var(--good);}
+
+/* scene 3: sim setup */
+.simgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:6px;}
+.stile{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:13px 14px;}
+.stile .num{font-family:var(--mono);font-size:21px;font-weight:600;}
+.stile .cap{font-size:11px;color:var(--text-dim);margin-top:4px;line-height:1.4;}
+
+/* scene 6: value cards */
+.value4{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px;}
+.vcard{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;}
+.vcard .vh{font-size:13px;font-weight:600;margin-bottom:4px;display:flex;align-items:center;gap:8px;}
+.vcard .vh .ico{color:var(--purple);font-family:var(--mono);}
+.vcard p{margin:0;font-size:12.2px;color:var(--text-dim);line-height:1.5;}
+
+/* scene 7: path */
+.path{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-top:8px;}
+.step{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:16px;}
+.step .snum{font-family:var(--mono);font-size:11px;color:var(--purple);letter-spacing:.6px;}
+.step h5{margin:6px 0 6px;font-size:14px;}
+.step p{margin:0;font-size:12.2px;color:var(--text-dim);line-height:1.55;}
+
+/* close */
+.close-wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;}
+.close-wrap .tag{font-size:21px;font-weight:600;max-width:620px;line-height:1.45;}
+.close-wrap .sub2{margin-top:12px;color:var(--text-dim);font-size:13px;max-width:540px;}
+.close-wrap .brandmark{margin-top:18px;color:var(--text-dim);font-family:var(--mono);font-size:12px;}
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <div class="frame">
+    <div class="framebar">
+      <div class="brand">
+        <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M2 12h4l2-7 4 14 2-7h8" stroke="#A100FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        PatientTriage.ai <span class="sep">/</span> <span class="sub">Business Impact</span>
+      </div>
+      <div class="scene-tag" id="sceneTag">SCENE 1 / 8 — THE ASYMMETRY</div>
+    </div>
+
+    <div class="viewport" id="viewport">
+
+      <!-- 1 asymmetry -->
+      <section class="scene" data-n="1">
+        <div class="h1">Triage errors are not symmetric</div>
+        <div class="sub">Both directions cost money — only one costs lives. Any triage system that treats them equally is optimizing the wrong thing.</div>
+        <div class="asym">
+          <div class="acard under rv" data-d="0">
+            <h5>UNDER-TRIAGE — the dangerous miss</h5>
+            <p>A sick patient sits in the waiting room. Outcome: preventable deterioration, ICU escalation, mortality, litigation. This is the error our architecture is built to refuse.</p>
+            <div class="cost">10×</div>
+            <p class="tiny">the cost weight our engine assigns it, relative to over-triage</p>
+          </div>
+          <div class="acard over rv" data-d="1">
+            <h5>OVER-TRIAGE — the expensive miss</h5>
+            <p>Beds and senior staff burned on patients who could safely wait. Outcome: everyone else waits longer, capacity evaporates, ambulances divert.</p>
+            <div class="cost">1×</div>
+            <p class="tiny">tolerated — but measured and minimized, never ignored</p>
+          </div>
+        </div>
+        <div class="keyline rv" data-d="2">The 1:10 ratio is <b>explicit and tunable</b> — a hospital governance decision, not a buried constant.</div>
+      </section>
+
+      <!-- 2 what a miss looks like -->
+      <section class="scene" data-n="2">
+        <div class="h1">Single-model AI has already failed in production</div>
+        <div class="sub">This is not a hypothetical risk. The most widely deployed clinical prediction model in the US collapsed under external validation.</div>
+        <div class="miss2">
+          <div class="mcard bad rv" data-d="0">
+            <h5>Epic Sepsis Model — deployed at hundreds of hospitals</h5>
+            <div class="bignum">33%</div>
+            <p>sensitivity in independent external validation (AUC 0.63). It missed two of every three sepsis cases while firing alerts on thousands of others.</p>
+            <p class="tiny" style="margin-top:8px;">Wong et al., JAMA Internal Medicine, 2021</p>
+          </div>
+          <div class="mcard good rv" data-d="1">
+            <h5>Our answer: the model never works alone</h5>
+            <div class="bignum">ESI 4 → 2</div>
+            <p>Our 84%-accurate model, alone, sends an anticoagulated head-strike patient to the waiting room — confidently. The deterministic safety net overrides it, because intracranial bleed risk shows up in the chart before it shows up in vitals.</p>
+          </div>
+        </div>
+        <div class="keyline rv" data-d="2">One missed intracranial bleed is a catastrophic outcome and a catastrophic liability. <b>Hybrid isn't a design preference — it's the risk posture buyers should demand.</b></div>
+      </section>
+
+      <!-- 3 sim setup -->
+      <section class="scene" data-n="3">
+        <div class="h1">We priced our own system before asking anyone to buy it</div>
+        <div class="sub">A full 24-hour ED shift, simulated end-to-end on real encounters — every patient scored by the production engine, three staffing-relevant policies compared head-to-head.</div>
+        <div class="simgrid">
+          <div class="stile rv" data-d="0"><div class="num">300</div><div class="cap">real patients sampled from the unseen holdout</div></div>
+          <div class="stile rv" data-d="1"><div class="num">24h</div><div class="cap">realistic arrival curve, 7.3× peak-to-trough</div></div>
+          <div class="stile rv" data-d="2"><div class="num">45</div><div class="cap">treatment bays, sized to 85% target utilisation</div></div>
+          <div class="stile rv" data-d="3"><div class="num">3</div><div class="cap">policies: full safety net vs ML-only, identical patients &amp; arrivals</div></div>
+          <div class="stile rv" data-d="4"><div class="num">1</div><div class="cap">scoring engine — the same code that ships</div></div>
+        </div>
+        <div class="keyline rv" data-d="5">Identical arrival times and lengths-of-stay across policies — <b>every difference you're about to see is attributable to the triage decision alone.</b></div>
+        <div class="srcnote rv" data-d="5">arrival curve, LOS and cost constants are stated prototype assumptions, documented with the simulation</div>
+      </section>
+
+      <!-- 4 bay-hours -->
+      <section class="scene" data-n="4">
+        <div class="h1">Safety, priced in beds</div>
+        <div class="sub">Bay-hours demanded over the 24h shift, against a fixed capacity of 1,080 (45 bays × 24h):</div>
+        <div class="hchart" id="bayChart" style="margin-top:34px;">
+          <div class="hrow"><span class="hlab">ML-only triage</span><div class="htrack"><div class="hfill teal" data-w="81.6"></div><div class="htick" style="left:90%"><span class="hticklab">capacity 1,080</span></div></div><span class="hval">979 bay-hrs ✓ fits</span></div>
+          <div class="hrow"><span class="hlab">Full safety net</span><div class="htrack"><div class="hfill purple" data-w="94.1"></div><div class="htick" style="left:90%"></div></div><span class="hval">1,129 bay-hrs</span></div>
+          <div class="legendrow">
+            <span class="lg"><span class="sw" style="background:var(--chart-teal)"></span>ML point prediction only</span>
+            <span class="lg"><span class="sw" style="background:var(--chart-purple)"></span>ML + deterministic safety net (what ships)</span>
+          </div>
+        </div>
+        <div class="keyline">The deterministic safety net costs roughly <b>150 bay-hours per day</b> on this sample — that's the BUS03 trade-off, priced in beds instead of accuracy points. We show you the dial; we don't hide it.</div>
+        <div class="srcnote">simulated shift, N=300, seed 42 · full methodology and event log reproducible from the repo</div>
+      </section>
+
+      <!-- 5 waits -->
+      <section class="scene" data-n="5">
+        <div class="h1">The same trade-off, in patient waits</div>
+        <div class="sub">More patients classified urgent means more competition for the same bays. The posture is a choice — our job is to make it visible and tunable:</div>
+        <div class="hchart" id="waitChart">
+          <div class="hrow"><span class="hlab">Mean wait — ML-only</span><div class="htrack"><div class="hfill teal" data-w="14"></div></div><span class="hval">100 min</span></div>
+          <div class="hrow"><span class="hlab">Mean wait — safety net</span><div class="htrack"><div class="hfill purple" data-w="29"></div></div><span class="hval">207 min</span></div>
+          <div class="hrow" style="margin-top:8px;"><span class="hlab">p90 wait — ML-only</span><div class="htrack"><div class="hfill teal" data-w="51"></div></div><span class="hval">365 min</span></div>
+          <div class="hrow"><span class="hlab">p90 wait — safety net</span><div class="htrack"><div class="hfill purple" data-w="99"></div></div><span class="hval">711 min</span></div>
+          <div class="legendrow">
+            <span class="lg"><span class="sw" style="background:var(--chart-teal)"></span>ML point prediction only</span>
+            <span class="lg"><span class="sw" style="background:var(--chart-purple)"></span>ML + deterministic safety net</span>
+          </div>
+        </div>
+        <div class="keyline">The safety net doubles the urgent-patient load (152 vs 78 rated ESI 1–2). Loosen it and you buy throughput; keep it and you buy protection. <b>Where the dial sits is a clinical-governance decision — and our system is the first to hand governance that dial with numbers on it.</b></div>
+      </section>
+
+      <!-- 6 what you get -->
+      <section class="scene" data-n="6">
+        <div class="h1">What a hospital gets on day one</div>
+        <div class="value4">
+          <div class="vcard rv" data-d="0"><div class="vh"><span class="ico">01</span>Consistency at scale</div><p>Same inputs, same score — every nurse, every shift, 3 a.m. included. Triage quality stops depending on who's on duty.</p></div>
+          <div class="vcard rv" data-d="1"><div class="vh"><span class="ico">02</span>A queue that watches itself</div><p>Continuous re-prioritization, wait ceilings per acuity, automatic deterioration re-scoring, breach alerts. Nobody slips silently.</p></div>
+          <div class="vcard rv" data-d="2"><div class="vh"><span class="ico">03</span>Surge readiness</div><p>Stress-tested at 3× arrival volume and a 40-casualty mass-arrival replay — the scenarios where paper triage breaks first.</p></div>
+          <div class="vcard rv" data-d="3"><div class="vh"><span class="ico">04</span>Governance built in</div><p>Append-only audit of every recommendation, override, and breach. Explainable decisions, defensible in review — regulator- and insurer-friendly by construction.</p></div>
+        </div>
+      </section>
+
+      <!-- 7 deployment path -->
+      <section class="scene" data-n="7">
+        <div class="h1">A deployment path with no leap of faith</div>
+        <div class="sub">Each phase generates the evidence for the next. No hospital is asked to trust a model on day one.</div>
+        <div class="path">
+          <div class="step rv" data-d="0"><div class="snum">PHASE 1</div><h5>Shadow mode</h5><p>Runs silently beside nurse triage. Zero clinical risk. Output: agreement rates, would-have-caught cases, calibration on this hospital's population.</p></div>
+          <div class="step rv" data-d="1"><div class="snum">PHASE 2</div><h5>Assisted triage</h5><p>Recommendations surface at intake; the nurse validates every one. Audit trail on. Output: time-to-assessment and breach-rate deltas.</p></div>
+          <div class="step rv" data-d="2"><div class="snum">PHASE 3</div><h5>Tune &amp; scale</h5><p>Clinical governance sets the dials — cost ratio, rule thresholds, wait ceilings — from measured phase-2 evidence. Then replicate across sites.</p></div>
+        </div>
+        <div class="srcnote rv" data-d="3">prototype, not a medical device — dataset labels are not clinically validated ground truth, and we say so in the documentation</div>
+      </section>
+
+      <!-- 8 close -->
+      <section class="scene" data-n="8">
+        <div class="close-wrap">
+          <div class="tag">Safety you can price.<br>Decisions you can audit.<br>A queue that watches itself.</div>
+          <div class="sub2">Every number on these slides is measured, reproducible from the repository, and honest about its assumptions.</div>
+          <div class="brandmark">PATIENTTRIAGE.AI · BUSINESS IMPACT</div>
+        </div>
+      </section>
+
+    </div>
+    <div class="caption" id="caption"></div>
+  </div>
+
+  <div class="controls">
+    <button id="prevBtn">‹ Prev</button>
+    <button id="playBtn" class="primary">Play</button>
+    <button id="nextBtn">Next ›</button>
+    <button id="restartBtn">Restart</button>
+    <div class="dots" id="dots"></div>
+    <div class="clock" id="clock">00:00</div>
+    <div class="hint">space/→ next · ← prev · p play · r restart</div>
+  </div>
+</div>
+
+<script>
+const scenes = [
+  {tag:"THE ASYMMETRY", caption:"Both triage errors cost money — only one costs lives. The engine weights them 10:1.", dur:7000},
+  {tag:"THE PRODUCTION FAILURE", caption:"Epic's sepsis model: 33% sensitivity in the wild. Our model is never allowed to work alone.", dur:7500},
+  {tag:"THE 24H STRESS TEST", caption:"300 real patients, realistic arrivals, the production engine — trade-offs measured, not asserted.", dur:7000},
+  {tag:"SAFETY, PRICED IN BEDS", caption:"The safety net costs ~150 bay-hours/day. We show the dial instead of hiding it.", dur:8000},
+  {tag:"THE WAIT TRADE-OFF", caption:"Protection vs throughput is a governance choice — now with numbers attached.", dur:7500},
+  {tag:"DAY-ONE VALUE", caption:"Consistency · self-watching queue · surge readiness · built-in governance.", dur:7000},
+  {tag:"DEPLOYMENT PATH", caption:"Shadow → assisted → tuned and scaled. Each phase earns the next.", dur:7000},
+  {tag:"CLOSE", caption:"Measured, reproducible, honest about assumptions.", dur:6000},
+];
+
+const els = document.querySelectorAll(".scene");
+const sceneTag = document.getElementById("sceneTag");
+const caption = document.getElementById("caption");
+const dotsWrap = document.getElementById("dots");
+const clockEl = document.getElementById("clock");
+let idx = 0, playing = false, autoTimer = null, subTimers = [];
+let seconds = 0;
+
+scenes.forEach(()=>{const d=document.createElement("div");d.className="dot";dotsWrap.appendChild(d);});
+
+function clearSubTimers(){subTimers.forEach(t=>clearTimeout(t));subTimers=[];}
+
+function revealIn(scope, gap){
+  const items = scope.querySelectorAll(".rv");
+  items.forEach(el=>el.classList.remove("show"));
+  items.forEach(el=>{
+    const d = parseInt(el.dataset.d||"0",10);
+    subTimers.push(setTimeout(()=>el.classList.add("show"), 250 + d*gap));
+  });
+}
+
+function growBars(scope){
+  scope.querySelectorAll(".hfill").forEach((b,i)=>{
+    b.style.width="0";
+    subTimers.push(setTimeout(()=>{b.style.width=b.dataset.w+"%";}, 350+i*200));
+  });
+}
+
+function onEnter(n){
+  clearSubTimers();
+  const scope = document.querySelector('.scene[data-n="'+n+'"]');
+  if(n===1) revealIn(scope, 700);
+  if(n===2) revealIn(scope, 800);
+  if(n===3) revealIn(scope, 450);
+  if(n===4) growBars(scope);
+  if(n===5) growBars(scope);
+  if(n===6) revealIn(scope, 550);
+  if(n===7) revealIn(scope, 650);
+}
+
+function render(){
+  els.forEach(el=>el.classList.toggle("active", parseInt(el.dataset.n)===idx+1));
+  sceneTag.textContent = "SCENE "+(idx+1)+" / "+scenes.length+" — "+scenes[idx].tag;
+  caption.textContent = scenes[idx].caption;
+  [...dotsWrap.children].forEach((d,i)=>d.classList.toggle("on", i===idx));
+  onEnter(idx+1);
+}
+
+function goTo(i){ idx = ((i % scenes.length)+scenes.length) % scenes.length; render(); }
+
+function scheduleAuto(){
+  clearTimeout(autoTimer);
+  if(!playing) return;
+  autoTimer = setTimeout(()=>{
+    if(idx===scenes.length-1){ playing=false; setPlayLabel(); return; }
+    goTo(idx+1); scheduleAuto();
+  }, scenes[idx].dur);
+}
+function setPlayLabel(){ document.getElementById("playBtn").textContent = playing ? "Pause" : "Play"; }
+
+document.getElementById("nextBtn").onclick = ()=>{ playing=false; setPlayLabel(); clearTimeout(autoTimer); goTo(idx+1); };
+document.getElementById("prevBtn").onclick = ()=>{ playing=false; setPlayLabel(); clearTimeout(autoTimer); goTo(idx-1); };
+document.getElementById("restartBtn").onclick = ()=>{ playing=false; setPlayLabel(); clearTimeout(autoTimer); goTo(0); seconds=0; };
+document.getElementById("playBtn").onclick = ()=>{ playing=!playing; setPlayLabel(); if(playing) scheduleAuto(); else clearTimeout(autoTimer); };
+
+document.addEventListener("keydown",(e)=>{
+  if(e.key==="ArrowRight"||e.key===" "){ e.preventDefault(); document.getElementById("nextBtn").click(); }
+  if(e.key==="ArrowLeft"){ document.getElementById("prevBtn").click(); }
+  if(e.key.toLowerCase()==="p"){ document.getElementById("playBtn").click(); }
+  if(e.key.toLowerCase()==="r"){ document.getElementById("restartBtn").click(); }
+});
+
+setInterval(()=>{
+  seconds++;
+  const m=Math.floor(seconds/60), s=seconds%60;
+  clockEl.textContent=(m<10?"0"+m:m)+":"+(s<10?"0"+s:s);
+},1000);
+
+const startScene = parseInt(new URLSearchParams(location.search).get("s")||"1",10);
+if(startScene>1 && startScene<=scenes.length) idx = startScene-1;
+render();
+</script>
+</body>
+</html>
