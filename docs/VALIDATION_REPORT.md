@@ -76,11 +76,45 @@ Within-one-level is uniform (~99.8%) across all bands. Pediatric is the weakest 
 | pipeline | exact | within-1 | QWK | under-triage | under ≥2 | over-triage |
 |---|---:|---:|---:|---:|---:|---:|
 | ML point only | 0.838 | 0.998 | 0.923 | 0.079 | 0.002 | 0.083 |
-| **+ rules floor** | **0.309** | 0.771 | 0.473 | 0.018 | 0.000 | **0.673** |
+| **+ rules floor** (round-2 retune, 2026-09-02) | **0.582** | 0.866 | 0.691 | 0.042 | 0.001 | **0.376** |
+| + rules floor (first retune, same day) | 0.492 | 0.854 | 0.653 | 0.038 | 0.001 | 0.471 |
+| + rules floor (before any retune) | 0.309 | 0.771 | 0.473 | 0.018 | 0.000 | 0.673 |
 
-The rules floor changed the final acuity for **66.5%** of the sample (every move toward more urgent). **This is a real finding, not a bug.** `real_rules_engine.py` is calibrated for a rich hand-written nurse note (as in the bus-accident scenario); applied in bulk to this dataset's **templated `chief_complaint_raw`** field (~5,000 short strings) plus the `hx_*` flags, its ConText symptom triggers and high-risk-Hx tightening fire far too often — massively over-triaging and collapsing accuracy to 0.31. Addendum Section 2 explicitly flagged that ConText is not the right tool for `chief_complaint_raw`.
+The floor changed the final acuity for **33.2%** of the sample (66.5% before any retune, 43.7% after the first); every move is still toward more urgent, and the floor still roughly halves under-triage vs ML-alone (0.042 vs 0.079).
 
-**Consequence:** the deployed pipeline should run the deterministic floor on a **genuine free-text nurse observation only**, not `chief_complaint_raw`. On the labelled data the ML + conformal layers are the trustworthy predictor.
+**Why it over-fires — corrected 2026-09-02.** This section previously attributed the over-firing to the templated `chief_complaint_raw` field. That was wrong. Measured directly over 2,000 `test.csv` rows, **withholding the complaint text entirely changed the final rules acuity on only 68 rows (3.4%)**, and text-driven rules accounted for just 5.2% of all firings. The real drivers were two structural rules:
+
+| rule | firings before | firings after retune |
+|---|---:|---:|
+| high-risk chronic Hx tightening (Step 5) | 1,115 | 455 |
+| abnormal-vitals accumulation (Step 4) | 612 | 222 |
+| critical vitals (Step 1) | 379 | 379 |
+| `mental_status_triage 'unresponsive'` | 86 | 86 |
+| GCS ≤ 8 hard floor (Step 0) | 56 | 56 |
+| all text-driven rules combined | 124 | 124 |
+| **total** | **2,372** | **1,322** |
+
+Step 5's guard was `hr_hits and acuity >= 3`. Because lower ESI means *more* urgent, `>= 3` also matches ESI 5 — so chronic history alone escalated patients with no findings at all. 660 of its 1,115 firings (59%) were exactly that: ESI 5 → 4 on a patient with zero abnormal and zero critical vitals, with 86% of patients carrying at least one of the ten flags.
+
+**The retune** (`engine/real_rules_engine.py`): Step 5 now additionally requires a concurrent acute finding (`critical + abnormal >= 1`), and Step 4's ESI-3 rung moved from `abnormal >= 1` (fired on 56.5% of patients) to `abnormal >= 2` (26.9%). The ESI-2 rung and every text rule are unchanged, and the escalation-only invariant is preserved.
+
+**The round-2 retune (owner-authorized, 2026-09-02).** A per-rule *binding* diagnostic (which rule set the floor below the ML point, and did the label agree?) on the same stratified sample showed where the residual harm lived:
+
+| binding rule | n | ML under-triaged (help) | ML was right (hurt) |
+|---|---:|---:|---:|
+| Step 5 chronic-Hx tightening | 276 | 19 | 257 |
+| Step 1 ≥2 critical vitals | 227 | 4 | 223 |
+| Step 1 single critical, vulnerable band | 139 | 8 | 131 |
+| Step 3 emergent symptom in text | 115 | 6 | 109 |
+| unresponsive → ESI 1 | 96 | 3 | 93 |
+| Step 4 abnormal ≥3 → ESI 2 | 73 | 3 | 70 |
+| Step 1 single critical vital | 67 | 6 | 61 |
+| GCS ≤ 8 → ESI 1 | 19 | **19** | **0** |
+| Step 4c anticoag + head strike | 19 | 3 | 16 |
+
+Only the GCS floor is a pure win against the labels (19/19, landing exactly on the label every time). Acting on this, **Step 5 was removed entirely** (the ML already receives every `hx_*` flag plus `num_comorbidities` under a +1 monotonic constraint — the floor was double-counting chronic burden) and **Step 4 collapsed to a single rung** (`abnormal >= 3 → at most ESI 3`; the removed rungs were 3 helpful bindings out of 82). The clinically mandated rules — GCS floor, unresponsive, critical vitals, note life-threats/emergent symptoms, and the BUS03 anticoag+head-strike catch — were deliberately **kept although the labels punish them**: `triage_acuity` is a dataset label, not adjudicated ground truth, and a floor that stops firing on two critical vitals to please a label is not a safety net. That tension is now the documented residual gap between 0.582 and 0.838.
+
+**Consequence:** at 0.582 exact the full pipeline is still below ML-alone (0.838), so `submission.csv` continues to use the ML point prediction. Restricting ConText to a genuine free-text nurse note remains correct on its own merits — but it is worth ~3% of rows and is *not* the fix for the over-firing.
 
 ### A6 · 5-fold stratified cross-validation (whole 80,000-row labelled set)
 
@@ -138,14 +172,14 @@ Every feature PSI < 0.001 (threshold for "stable" is 0.10). `test.csv` is drawn 
 
 ### B5 · Deterministic safety-net firing rate on `test.csv` (sample n = 2,000)
 
-| | rate |
-|---|---:|
-| rules layer more urgent than ML | 60.0% |
-| final acuity < ML point (all toward more urgent) | 64.2% |
-| escalated for uncertainty | 9.3% |
-| flagged `requires_senior_review` | 0.0% |
+| | before any retune | first retune | round-2 retune |
+|---|---:|---:|---:|
+| rules layer more urgent than ML | 60.0% | 35.1% | **24.9%** |
+| final acuity < ML point (all toward more urgent) | 64.2% | 43.5% | **33.9%** |
+| escalated for uncertainty | 9.3% | 9.3% | 9.3% |
+| flagged `requires_senior_review` | 0.0% | 0.0% | 0.0% |
 
-Confirms A5 on `test.csv` — the rules floor over-fires on `chief_complaint_raw` here too.
+Confirms A5 on `test.csv`: the two 2026-09-02 retunes together cut the floor's firing rate by more than half. What remains is dominated by the critical-vitals, GCS and unresponsive rules — the deliberately-kept clinical invariants.
 
 ---
 
@@ -162,5 +196,5 @@ Confirms A5 on `test.csv` — the rules floor over-fires on `chief_complaint_raw
 | **ML model** (5-class HGBC) | **Validated.** 84.5% exact / 99.8% within-1 / QWK 0.93 on held-out data; CV std ≤ 0.002; errors ±1 level; ESI 4 the weakest class. |
 | **Conformal layer** | **Validated at the 90% target** — Mondrian coverage holds per age band and roughly per class. At 80% it under-covers ESI 4/5; keep the dashboard on 90%. |
 | **`test.csv` generalisation** | **Strong.** Zero covariate shift (adversarial AUC 0.50, all PSI < 0.001), predicted distribution matches labels, conformal behaviour transfers. |
-| **Deterministic rules floor** | **Not fit for bulk use on this dataset's `chief_complaint_raw`.** Over-fires (~65%), collapses accuracy to 0.31. Restrict it to a genuine free-text nurse note (where the bus-accident scenario shows it working correctly — e.g. the BUS03 anticoagulant rescue), or retune its triggers. |
+| **Deterministic rules floor** | **Retuned twice 2026-09-02, still not for bulk scoring.** Round 1 fixed Step 5's no-findings firing and Step 4's `abnormal >= 1` rung (66.5% → 43.7% firing, 0.309 → 0.492 exact). Round 2, driven by a per-rule binding diagnostic, removed Step 5 entirely and collapsed Step 4 to one `abnormal >= 3 → ESI 3` rung: firing 43.7% → **33.2%**, exact **0.582**, over-triage 0.471 → **0.376**, under-triage still ~half of ML-alone (0.042 vs 0.079). The remaining gap to ML-alone (0.838) is the deliberately-kept clinical rules (critical vitals, GCS, unresponsive, text life-threats) that the dataset labels punish. Its value is the targeted catch — BUS03's anticoagulant rescue survives both retunes — not bulk scoring. |
 | **Safety bias** | ML alone is near-symmetric (under:over ≈ 1.09). Achieving the "over ≫ under" triage bias depends on a *correctly scoped* deterministic floor plus the conformal escalation — not the ML model by itself. |

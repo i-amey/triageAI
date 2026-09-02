@@ -1,66 +1,68 @@
 """
-The rules-only safety net must keep matching the hand-labelled expected ESI
-for 17 of the 18 validation patients. The one documented, non-safety-critical
-discrepancy is P05 (minor ankle sprain: engine ESI5 vs hand label ESI4 --
-both non-urgent). If a future edit breaks a different case, these tests fail
-loudly and name the patient(s).
+The shared red-flag text patterns and their matcher. These are what the
+real-schema safety net (engine/real_rules_engine.py) imports for the cues
+ConText does not cover: head-strike mechanism -- the BUS03 floor -- and
+moderate-concern mechanism/behavioral phrasings.
+
+The end-to-end behaviour of the floor is covered in test_real_rules_engine.py;
+these tests pin the matcher itself so a pattern edit can't silently stop
+firing (or start firing on everything).
 """
 
 import pytest
 
-from data.synthetic_patients import load_patients
-from engine.rules_engine import rules_based_acuity
-
-RECORDS, META = load_patients()
-KNOWN_DISCREPANCY = {"P05"}
-
-
-@pytest.fixture(scope="module")
-def rules_by_patient():
-    return {p.patient_id: rules_based_acuity(p) for p in RECORDS}
+from engine.rules_engine import (
+    HEAD_STRIKE_PATTERNS,
+    MODERATE_CONCERN_PATTERNS,
+    _text_matches,
+)
 
 
-def test_rules_layer_matches_17_of_18_expected_labels(rules_by_patient):
-    mismatches = {
-        pid: (rules_by_patient[pid]["acuity"], META[pid]["expected_acuity"])
-        for pid in rules_by_patient
-        if rules_by_patient[pid]["acuity"] != META[pid]["expected_acuity"]
-    }
-    assert len(mismatches) == 1, f"expected exactly 1 mismatch (P05); got {mismatches}"
-    assert set(mismatches) == KNOWN_DISCREPANCY, (
-        f"the mismatching patient changed -- now {set(mismatches)} "
-        f"(details engine/expected: {mismatches})"
-    )
+@pytest.mark.parametrize("note", [
+    "minor head bump, no LOC",
+    "fell and hit head on pavement",
+    "struck the head, small scalp lac",
+    "brief loss of consciousness at scene",
+    "hit her head on the dashboard",
+])
+def test_head_strike_phrasings_match(note):
+    assert _text_matches(HEAD_STRIKE_PATTERNS, note), f"{note!r} should read as a head strike"
 
 
-def test_the_only_discrepancy_stays_non_safety_critical(rules_by_patient):
-    got = rules_by_patient["P05"]["acuity"]
-    expected = META["P05"]["expected_acuity"]
-    assert got != expected
-    assert got >= 4 and expected >= 4, (
-        f"P05 discrepancy moved into urgent territory (engine {got}, expected {expected}) -- "
-        "this is no longer a harmless low-acuity disagreement"
-    )
+@pytest.mark.parametrize("note", [
+    "sore throat for two days",
+    "medication refill, feels well",
+    "ankle pain after twisting it stepping off a kerb",
+])
+def test_unrelated_notes_are_not_head_strikes(note):
+    assert not _text_matches(HEAD_STRIKE_PATTERNS, note), f"{note!r} should not read as a head strike"
 
 
-def test_rules_layer_never_under_triages_the_18(rules_by_patient):
-    under = {
-        pid: (rules_by_patient[pid]["acuity"], META[pid]["expected_acuity"])
-        for pid in rules_by_patient
-        if rules_by_patient[pid]["acuity"] > META[pid]["expected_acuity"]
-    }
-    # P05 is the sole allowed exception (ESI5 vs ESI4, both non-urgent)
-    assert set(under).issubset(KNOWN_DISCREPANCY), f"new under-triage case(s): {under}"
+@pytest.mark.parametrize("note", [
+    "guarding the right lower quadrant",
+    "agitated, pacing the waiting room",
+    "seatbelt bruising across the chest",
+    "obvious deformity of the forearm",
+    "unable to bear weight on the left leg",
+    "self-harm ideation disclosed at triage",
+])
+def test_moderate_concern_phrasings_match(note):
+    assert _text_matches(MODERATE_CONCERN_PATTERNS, note), f"{note!r} should read as moderate concern"
 
 
-def test_every_result_carries_reasons_and_completeness(rules_by_patient):
-    for pid, result in rules_by_patient.items():
-        assert result["reasons"], f"{pid}: no reasons emitted"
-        assert 1 <= result["acuity"] <= 5, f"{pid}: acuity {result['acuity']} out of range"
-        assert 0.0 <= result["data_completeness"] <= 1.0, f"{pid}: bad completeness"
+def test_matcher_searches_every_text_field_it_is_given():
+    # real_rules_engine passes the note plus the raw chief complaint
+    assert _text_matches(HEAD_STRIKE_PATTERNS, "vitals stable", "fell and hit head")
+    assert _text_matches(HEAD_STRIKE_PATTERNS, None, "", "scalp laceration")
 
 
-def test_stroke_and_masked_sepsis_cases_are_caught_by_rules(rules_by_patient):
-    # the two cases the spec says the ML layer alone missed (P13, P17)
-    assert rules_by_patient["P17"]["acuity"] == 1, "rules layer must catch the stroke (P17)"
-    assert rules_by_patient["P13"]["acuity"] == 1, "rules layer must catch geriatric hypothermia/sepsis (P13)"
+def test_matcher_is_case_insensitive_and_tolerates_missing_text():
+    assert _text_matches(HEAD_STRIKE_PATTERNS, "HIT HEAD ON KERB")
+    assert not _text_matches(HEAD_STRIKE_PATTERNS)
+    assert not _text_matches(HEAD_STRIKE_PATTERNS, None, "")
+
+
+def test_loc_pattern_is_word_bounded_and_does_not_match_local():
+    # \bloc\b must not fire on "local anaesthetic" / "localised"
+    assert not _text_matches(HEAD_STRIKE_PATTERNS, "localised tenderness, local anaesthetic given")
+    assert _text_matches(HEAD_STRIKE_PATTERNS, "witnessed LOC at scene")

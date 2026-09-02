@@ -1,8 +1,7 @@
 """
 STEP 2 -- an EMPTY conformal prediction set is the maximum-uncertainty case
-and must route to the same tier as very-low-confidence in the original
-hybrid_scorer.py design: escalate one ESI level AND require senior review.
-It must never fall through with no recommendation.
+and must route to the most cautious tier: escalate one ESI level AND require
+senior review. It must never fall through with no recommendation.
 """
 
 
@@ -74,8 +73,8 @@ def test_escalation_is_one_directional_and_floored_at_1():
 
 
 def test_senior_review_flag_set_even_when_already_esi_1():
-    # mirrors Part 1's P17: requires_senior_review is independent of whether
-    # the acuity could still be escalated
+    # requires_senior_review is independent of whether the acuity could
+    # still be escalated
     r = resolve_acuity(1, [])
     assert r["final_acuity"] == 1
     assert r["escalated_for_uncertainty"] is False  # already at the floor

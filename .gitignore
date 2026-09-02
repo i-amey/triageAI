@@ -48,3 +48,6 @@ cv_predictions_detailed.csv
 Thumbs.db
 .vscode/
 .idea/
+
+# generated simulation outputs (event logs, reports, sim audit log)
+simulation/out/

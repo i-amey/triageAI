@@ -14,7 +14,7 @@ therefore uses **pyConTextNLP** (Chapman's original ConText reference
 implementation): same algorithm, pure Python, no spaCy, no compiled
 extensions. The assertion-modifier lexicon is defined in-memory below
 (negation / uncertainty / historical / family triggers), tuned to the
-phrasings in data/legacy_synthetic/red_flag_template_bank.py; multi-word
+phrasings seen in real nurse notes and chief complaints; multi-word
 triggers are used wherever a bare word would over-match an affirmed
 phrasing.
 
@@ -32,8 +32,8 @@ import pyConTextNLP.pyConTextGraph as pyConText
 import pyConTextNLP.itemData as itemData
 
 # maps each symptom key to the surface-form phrase(s) the target matcher
-# looks for at inference time. Lives here (not with the legacy synthetic
-# template bank) because it configures the LIVE nurse-note extraction.
+# looks for at inference time -- this configures the LIVE nurse-note
+# extraction path used by real_rules_engine.py.
 SYMPTOM_TARGET_PHRASES = {
     "chest_pain": ["chest pain", "chest tightness", "chest discomfort"],
     "shortness_of_breath": ["shortness of breath", "difficulty breathing", "breathlessness"],
@@ -160,51 +160,65 @@ def naive_regex_baseline(text: str) -> dict:
     return result
 
 
+# nurse-note style phrasings -- the field ConText is actually applied to on
+# the live path (real_rules_engine.py passes the free-text note, not the
+# templated chief_complaint_raw). Each pair is (note, symptom that is or is
+# not clinically present).
+NOTE_EXAMPLES = [
+    ("crushing chest pain radiating to the left arm, diaphoretic", "chest_pain", True),
+    ("here for a med refill. Denies chest pain. No shortness of breath.", "chest_pain", False),
+    ("history of chest pain last year, today ankle injury only", "chest_pain", False),
+    ("father died of an MI; patient here with chest pain today", "chest_pain", True),
+    ("possible facial droop noted by triage nurse, unclear", "facial_droop", True),
+    ("no facial droop, no slurred speech, GCS 15", "facial_droop", False),
+]
+
+
 if __name__ == "__main__":
-    from data.legacy_synthetic.text_generation import generate_symptom_flags, compose_complaint_text
-    import numpy as np
-
-    rng = np.random.default_rng(42)
-    n_patients = 300
-    nlp_correct, regex_correct, total_checks = 0, 0, 0
-    nlp_errors, regex_errors = [], []
-
-    for i in range(n_patients):
-        severity = rng.uniform(0, 5)
-        true_flags = generate_symptom_flags(rng, severity)
-        text, trace = compose_complaint_text(true_flags, rng)
-
-        nlp_result = extract_asserted_symptoms(text)
-        regex_result = naive_regex_baseline(text)
-
-        for key, true_val in true_flags.items():
-            total_checks += 1
-            nlp_pred = nlp_result.get(key, {}).get("present", False)
-            regex_pred = regex_result.get(key, False)
-
-            if nlp_pred == true_val:
-                nlp_correct += 1
-            else:
-                nlp_errors.append((i, key, trace[key], "true=" + str(true_val), "nlp=" + str(nlp_pred)))
-
-            if regex_pred == true_val:
-                regex_correct += 1
-            else:
-                regex_errors.append((i, key, trace[key], "true=" + str(true_val), "regex=" + str(regex_pred)))
-
-    print(f"n_patients={n_patients}  total symptom checks={total_checks}")
-    print(f"NLP (pyConTextNLP) accuracy: {nlp_correct/total_checks:.4f}  ({len(nlp_errors)} errors)")
-    print(f"Regex baseline accuracy:    {regex_correct/total_checks:.4f}  ({len(regex_errors)} errors)")
-
-    print("\nsample NLP errors (should be rare, ideally only 'uncertain'-related):")
-    for e in nlp_errors[:8]:
-        print(" ", e)
-
-    print("\nsample regex errors (should mostly be negated/historical/family cases):")
+    # Part 1: why ConText is scoped to the nurse note and NOT to the
+    # templated chief_complaint_raw field. That field is generated from ~5k
+    # templates, many carrying a trailing "no prior history of this" clause
+    # that a ConText historical/negation trigger legitimately reads as scope
+    # -- which is exactly the mis-scoping the addendum warns about.
     from collections import Counter
-    nlp_error_trace_types = Counter(e[2] for e in nlp_errors)
-    regex_error_trace_types = Counter(e[2] for e in regex_errors)
-    print(" NLP error breakdown by assertion type:  ", dict(nlp_error_trace_types))
-    print(" regex error breakdown by assertion type:", dict(regex_error_trace_types))
-    for e in regex_errors[:8]:
-        print(" ", e)
+    import pandas as pd
+
+    DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+    col = pd.read_csv(os.path.join(DATA, "chief_complaints.csv"))["chief_complaint_raw"]
+    col = col.dropna().astype(str)
+    texts = sorted(set(col))
+    print(f"chief_complaints.csv: {len(col)} rows, {len(texts)} distinct complaint strings")
+
+    disagreements = Counter()
+    examples = {}
+    for text in texts:
+        context_result = extract_asserted_symptoms(text)
+        baseline_result = naive_regex_baseline(text)
+        for key, baseline_pred in baseline_result.items():
+            context_pred = context_result.get(key, {}).get("present", False)
+            if context_pred != baseline_pred:
+                kind = "ConText suppresses" if baseline_pred else "ConText adds"
+                disagreements[(key, kind)] += 1
+                examples.setdefault((key, kind), text)
+
+    print(f"disagreements vs the naive 'phrase appears anywhere' baseline: "
+          f"{sum(disagreements.values())}")
+    for (key, kind), n in disagreements.most_common(5):
+        print(f"  {key:24} {kind:20} n={n:3}   e.g. {examples[(key, kind)][:80]}")
+    print("\n-> almost all are the templated trailing clause, not real negation.")
+    print("   This is why real_rules_engine.py runs ConText on the nurse NOTE only")
+    print("   and matches the templated complaint field with plain patterns.")
+
+    # Part 2: the note field, where assertion handling is the whole point.
+    print("\nnurse-note phrasings (the live ConText path):")
+    print(f"  {'note':62} {'expect':7} {'ConText':8} {'baseline':8}")
+    ok_context = ok_baseline = 0
+    for note, symptom, expected in NOTE_EXAMPLES:
+        c = extract_asserted_symptoms(note).get(symptom, {}).get("present", False)
+        b = naive_regex_baseline(note).get(symptom, False)
+        ok_context += c == expected
+        ok_baseline += b == expected
+        mark = lambda v: ("OK " if v == expected else "MISS") + f" {v!s:5}"
+        print(f"  {note[:60]:62} {expected!s:7} {mark(c):8} {mark(b):8}")
+    print(f"\n  correct -- ConText {ok_context}/{len(NOTE_EXAMPLES)}, "
+          f"naive baseline {ok_baseline}/{len(NOTE_EXAMPLES)}")

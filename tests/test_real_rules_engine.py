@@ -111,3 +111,51 @@ def test_acuity_always_in_range_and_missing_values_do_not_crash():
     ]:
         r = real_rules_acuity(row, note="")
         assert 1 <= r["acuity"] <= 5
+
+
+# --- the 2026-09-02 round-2 retune ----------------------------------------
+def test_chronic_hx_no_longer_tightens_the_margin():
+    """Step 5 removed: chronic history plus a single soft finding must not
+    escalate on its own -- the ML prices hx_* flags and num_comorbidities
+    (monotonic +1) already, and the binding diagnostic measured 257 of its
+    276 floor-binding rows as pure over-triage."""
+    row = _reassuring_vitals(age=60, heart_rate=105,  # one abnormal vital
+                             hx_heart_failure=1, hx_ckd=1, hx_copd=1)
+    r = real_rules_acuity(row, note="routine medication review")
+    assert not any("chronic Hx" in reason for reason in r["reasons"])
+    assert r["acuity"] == 5
+
+
+def test_two_abnormal_vitals_no_longer_pull_to_esi3():
+    row = _reassuring_vitals(age=40, heart_rate=105, respiratory_rate=22)
+    r = real_rules_acuity(row, note="")
+    assert r["abnormal_count"] == 2
+    assert r["acuity"] == 5, "the >=2 accumulation rung was removed"
+
+
+def test_three_abnormal_vitals_still_floor_at_esi3_never_esi2():
+    row = _reassuring_vitals(age=40, heart_rate=105, respiratory_rate=22,
+                             temperature_c=38.4)
+    r = real_rules_acuity(row, note="")
+    assert r["abnormal_count"] >= 3
+    assert r["acuity"] == 3, "merely-abnormal accumulation caps at ESI 3"
+
+
+def test_anxious_alone_no_longer_triggers_the_pain_contradiction_rule():
+    """The BUS09 fix: anxiety is an emotional state, not an observed physical
+    sign contradicting a low pain score."""
+    row = dict(age=22, gcs_total=15, mental_status_triage="alert", heart_rate=98,
+               respiratory_rate=16, systolic_bp=116, spo2=99,
+               temperature_c=36.8, pain_score=2)
+    r = real_rules_acuity(row, note="anxious passenger, no physical injury")
+    assert not any("self-reported pain" in reason for reason in r["reasons"])
+    assert r["acuity"] == 5
+
+
+def test_observed_physical_distress_still_contradicts_low_pain():
+    row = dict(age=50, gcs_total=15, mental_status_triage="alert", heart_rate=88,
+               respiratory_rate=16, systolic_bp=124, spo2=98,
+               temperature_c=36.9, pain_score=2)
+    r = real_rules_acuity(row, note="pale and diaphoretic, guarding the abdomen")
+    assert any("self-reported pain" in reason for reason in r["reasons"])
+    assert r["acuity"] < 5

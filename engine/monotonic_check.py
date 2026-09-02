@@ -2,10 +2,20 @@
 Validates that monotonic constraints actually do what they're for: risk
 of high acuity should never DECREASE as a vital sign gets worse, holding
 everything else fixed. This is a structural guarantee enforced at
-split-time by the tree ensemble, not a soft preference -- and it's cheap
-to add on top of the existing feature set.
+split-time by the tree ensemble, not a soft preference.
 
-Binary reduction for this check: is_high_acuity = (true acuity <= 2).
+Runs on the real provided dataset (train.csv joined with patient_history
+and chief_complaints), using the same canonical seed-42 stratified
+60/20/20 split and the same feature builder as train_and_persist.py, so
+the model swept here is built exactly like the auxiliary monotonic model
+the pipeline persists to models/mono_model.joblib.
+
+Binary reduction for this check: is_high_acuity = (triage_acuity <= 2).
+scikit-learn's monotonic_cst has no multiclass support, which is why the
+constraint lives on this binary reduction rather than on the 5-class
+model -- see engine/real_ml_pipeline.py.
+
+Run:  python engine/monotonic_check.py
 """
 
 import os
@@ -13,68 +23,88 @@ import sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sklearn.ensemble import HistGradientBoostingClassifier
-from data.legacy_synthetic.features import FEATURE_NAMES
-from engine import modeling
 
-# +1 = risk must be non-decreasing as feature increases
-# -1 = risk must be non-increasing as feature increases
-#  0 = no constraint
-MONOTONIC_MAP = {
-    "heart_rate": +1,       # higher HR -> more risk (deviation from normal, simplification)
-    "resp_rate": +1,        # higher RR -> more risk
-    "spo2": -1,              # lower SpO2 -> more risk, so risk decreases as SpO2 increases
-    "age_years": 0,
-    "temp_c": 0,             # non-monotonic in general (both fever AND hypothermia are risk) -- left unconstrained
-    "vitals_completeness": -1,  # more complete data -> (all else equal) less unresolved risk
-}
+from data.real_data_loader import load_joined, three_way_split
+from engine.real_ml_pipeline import FEATURE_COLUMNS, build_features, build_monotonic_constraints
+
+# vitals to sweep: (feature, range, expected direction of P(high acuity))
+SWEEPS = [
+    ("heart_rate", np.linspace(50, 180, 20), +1),
+    ("respiratory_rate", np.linspace(8, 40, 20), +1),
+    ("spo2", np.linspace(80, 100, 20), -1),
+]
 
 
-def build_monotonic_constraints():
-    return modeling.build_monotonic_constraints(FEATURE_NAMES, MONOTONIC_MAP)
+def _base_rows(model, X, n=25):
+    """Pick sweep starting points near the decision boundary. A row the model
+    already scores at P=1.0 is saturated -- moving one vital cannot change it,
+    so it would report zero violations no matter what the model does."""
+    proba = model.predict_proba(X)[:, 1]
+    order = np.argsort(np.abs(proba - 0.5))[:n]
+    return X[order], proba[order]
 
 
-def validate_monotonicity(n=6000, seed=42):
-    from data.legacy_synthetic.synthetic_training_corpus import generate_training_data
+def _sweep(model, base_rows, feature, values, direction):
+    """Hold a real encounter fixed, move one feature across its range, and
+    check P(high acuity) never moves against the constrained direction.
+    Returns (total violations across all base rows, one example curve)."""
+    col = FEATURE_COLUMNS.index(feature)
+    violations = 0
+    example = None
+    for i, base in enumerate(base_rows):
+        grid = np.repeat(base.reshape(1, -1), len(values), axis=0)
+        grid[:, col] = values
+        probs = model.predict_proba(grid)[:, 1]
+        violations += int(np.sum(np.diff(probs) * direction < -1e-9))
+        if i == 0:
+            example = probs
+    return violations, example
 
-    X, y = generate_training_data(n=n, seed=seed)
-    y_binary = (y <= 2).astype(int)  # high-acuity vs not
+
+def validate_monotonicity(seed=42, n_base_rows=25):
+    print("loading real dataset (canonical seed-42 stratified 60/20/20 split)...")
+    df = load_joined()
+    train_df, _cal_df, test_df = three_way_split(df, seed=seed)
+
+    X_train = build_features(train_df, mask_history_frac=0.5).to_numpy()
+    X_test = build_features(test_df).to_numpy()
+    y_train = (train_df["triage_acuity"].to_numpy() <= 2).astype(int)
+    y_test = (test_df["triage_acuity"].to_numpy() <= 2).astype(int)
+    print(f"train={len(X_train)}  test={len(X_test)}  "
+          f"high-acuity rate: train={y_train.mean():.3f} test={y_test.mean():.3f}")
 
     cst = build_monotonic_constraints()
-    model = HistGradientBoostingClassifier(monotonic_cst=cst, max_iter=150, random_state=seed)
-    model.fit(X, y_binary)
+    constrained = HistGradientBoostingClassifier(monotonic_cst=cst, max_iter=200, random_state=seed)
+    constrained.fit(X_train, y_train)
+    unconstrained = HistGradientBoostingClassifier(max_iter=200, random_state=seed)
+    unconstrained.fit(X_train, y_train)
 
-    hr_idx = FEATURE_NAMES.index("heart_rate")
-    base = X[0].copy()
-    hr_sweep = np.linspace(50, 180, 20)
-    probs = []
-    for hr in hr_sweep:
-        row = base.copy()
-        row[hr_idx] = hr
-        p = model.predict_proba(row.reshape(1, -1))[0, 1]
-        probs.append(p)
+    print(f"\nbinary high-acuity accuracy on held-out test -- "
+          f"constrained: {constrained.score(X_test, y_test):.4f}  "
+          f"unconstrained: {unconstrained.score(X_test, y_test):.4f}")
 
-    probs = np.array(probs)
-    is_monotonic = np.all(np.diff(probs) >= -1e-9)
-    print("heart_rate sweep 50->180, P(high acuity):")
-    for hr, p in zip(hr_sweep, probs):
-        print(f"  HR={hr:6.1f}  P(high_acuity)={p:.4f}")
-    print(f"monotonic non-decreasing: {is_monotonic}")
+    # sweep from rows the model is genuinely undecided about: a saturated row
+    # (P ~ 1.0) cannot move, so it would pass every check vacuously
+    base_c, proba_c = _base_rows(constrained, X_test, n_base_rows)
+    base_u, _ = _base_rows(unconstrained, X_test, n_base_rows)
+    print(f"sweeping {n_base_rows} near-boundary test encounters "
+          f"(P(high acuity) {proba_c.min():.3f}-{proba_c.max():.3f}), {len(SWEEPS[0][1])} points each")
 
-    # sanity check: an UNCONSTRAINED model on the same data need not be monotonic
-    unconstrained = HistGradientBoostingClassifier(max_iter=150, random_state=seed)
-    unconstrained.fit(X, y_binary)
-    probs_u = []
-    for hr in hr_sweep:
-        row = base.copy()
-        row[hr_idx] = hr
-        probs_u.append(unconstrained.predict_proba(row.reshape(1, -1))[0, 1])
-    probs_u = np.array(probs_u)
-    is_monotonic_u = np.all(np.diff(probs_u) >= -1e-9)
-    print(f"\nunconstrained model monotonic non-decreasing (for comparison): {is_monotonic_u}")
-    n_violations_u = np.sum(np.diff(probs_u) < -1e-9)
-    print(f"unconstrained model has {n_violations_u} local decreases across the sweep")
+    all_clean = True
+    for feature, values, direction in SWEEPS:
+        moves = "rises" if direction > 0 else "falls"
+        viol_c, curve_c = _sweep(constrained, base_c, feature, values, direction)
+        viol_u, curve_u = _sweep(unconstrained, base_u, feature, values, direction)
+        print(f"\n{feature} {values[0]:.0f}->{values[-1]:.0f} "
+              f"(P(high acuity) must not fall as {feature} {moves}):")
+        print(f"  constrained    violations={viol_c:4}   example curve "
+              f"{curve_c.min():.3f}..{curve_c.max():.3f}")
+        print(f"  unconstrained  violations={viol_u:4}   example curve "
+              f"{curve_u.min():.3f}..{curve_u.max():.3f}   <- no guarantee, for comparison")
+        all_clean = all_clean and viol_c == 0
 
-    return is_monotonic
+    print(f"\nall constrained sweeps monotonic: {all_clean}")
+    return all_clean
 
 
 if __name__ == "__main__":

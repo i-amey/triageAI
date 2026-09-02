@@ -28,9 +28,7 @@ from mapie.classification import SplitConformalClassifier
 #   exactly one class  -> confident, trust it
 #   two or more classes -> ambiguous, escalate one ESI level
 #   EMPTY set           -> no class cleared the confidence bar; this is the
-#                          maximum-uncertainty case and is treated the same
-#                          as the very-low-confidence tier in the original
-#                          hybrid_scorer.py design: escalate one level AND
+#                          maximum-uncertainty case: escalate one level AND
 #                          flag requires_senior_review. An empty set must
 #                          NEVER fall through with no recommendation shown.
 SET_CONFIDENT = "confident"
@@ -54,8 +52,8 @@ def resolve_acuity(ml_point_acuity, set_members, safety_floor=None) -> dict:
     optional deterministic safety floor (e.g. GCS<=8 -> ESI 1) into a final
     acuity plus explicit uncertainty flags.
 
-    Direction is one-directional, exactly as in hybrid_scorer.py: take the
-    min() of every signal, then uncertainty only ever escalates further
+    Direction is one-directional: take the min() of every signal, then
+    uncertainty only ever escalates further
     (smaller number = more urgent), floored at ESI 1. An empty conformal set
     escalates one level AND sets requires_senior_review; a >=2-class set
     escalates one level; a singleton set is trusted as-is.
@@ -79,7 +77,7 @@ def resolve_acuity(ml_point_acuity, set_members, safety_floor=None) -> dict:
         if base_acuity > 1:
             final_acuity = base_acuity - 1
             escalated_for_uncertainty = True
-        requires_senior_review = True  # regardless of acuity, same as Part 1's P17
+        requires_senior_review = True  # set regardless of acuity
 
     return {
         "final_acuity": final_acuity,
@@ -93,8 +91,8 @@ def resolve_acuity(ml_point_acuity, set_members, safety_floor=None) -> dict:
 
 
 # --------------------------------------------------------------------------
-# shared split-conformal machinery -- the single implementation used by the
-# synthetic evaluation below, real_ml_pipeline.run(), and train_and_persist
+# shared split-conformal machinery -- the single implementation used by
+# real_ml_pipeline.run() and train_and_persist
 # --------------------------------------------------------------------------
 
 def fit_split_conformal(estimator, X_cal, y_cal, confidence_level, conformity_score="lac"):
@@ -128,50 +126,7 @@ def coverage_stats(y_sets, classes, y_true) -> dict:
     }
 
 
-def _three_way_split_arrays(X, y, seed=42, train_frac=0.6, cal_frac=0.2):
-    """Unstratified array split for the synthetic evaluation below only.
-    The canonical real-data split (stratified by acuity x age band, on a
-    DataFrame) is data/real_data_loader.py::three_way_split."""
-    rng = np.random.default_rng(seed)
-    n = len(y)
-    idx = rng.permutation(n)
-    n_train = int(n * train_frac)
-    n_cal = int(n * cal_frac)
-    train_idx = idx[:n_train]
-    cal_idx = idx[n_train:n_train + n_cal]
-    test_idx = idx[n_train + n_cal:]
-    return (X[train_idx], y[train_idx]), (X[cal_idx], y[cal_idx]), (X[test_idx], y[test_idx])
-
-
-def evaluate_conformal(n=8000, seed=42, confidence_levels=(0.80, 0.90, 0.95)):
-    """Standalone evaluation on the synthetic corpus (the pre-real-data
-    validation of the technique). Synthetic imports stay function-local so
-    the live path (real_scorer -> resolve_acuity) never touches them."""
-    from sklearn.ensemble import GradientBoostingClassifier
-    from data.legacy_synthetic.synthetic_training_corpus import generate_training_data
-
-    X, y = generate_training_data(n=n, seed=seed)
-    (X_tr, y_tr), (X_cal, y_cal), (X_te, y_te) = _three_way_split_arrays(X, y, seed=seed)
-    print(f"train={len(y_tr)}  calibration={len(y_cal)}  test={len(y_te)}")
-
-    base = GradientBoostingClassifier(n_estimators=150, max_depth=3, learning_rate=0.08, random_state=seed)
-    base.fit(X_tr, y_tr)
-
-    results = {}
-    for conf in confidence_levels:
-        mapie_clf = fit_split_conformal(base, X_cal, y_cal, conf)
-        stats = coverage_stats(prediction_sets(mapie_clf, X_te), base.classes_, y_te)
-        results[conf] = {"target_coverage": conf, **stats}
-        print(f"target={conf:.2f}  empirical_coverage={stats['empirical_coverage']:.4f}  "
-              f"avg_set_size={stats['avg_set_size']:.3f}  singleton_rate={stats['singleton_rate']:.3f}  "
-              f"empty_set_rate={stats['empty_set_rate']:.3f} -> senior-review tier")
-
-    return results
-
-
 if __name__ == "__main__":
-    evaluate_conformal()
-
     print("\nresolve_acuity() tier behaviour (STEP 2):")
     for label, ml_pt, sset, floor in [
         ("singleton  {3}          ", 3, [3], None),

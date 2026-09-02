@@ -1,15 +1,20 @@
 """
 Core data structures for PatientTriage.ai.
 
-A PatientRecord captures everything available at intake. Most fields are
-Optional because real intake data is incomplete -- a first-time patient
-may have almost nothing beyond observed vitals and chief complaint.
+`AgeBand` is the age-stratification used everywhere (the real loader
+rebins raw age through it rather than trusting the dataset's own
+age_group). `Vitals` is the small structured vitals holder the
+age-stratified threshold classifiers in engine/thresholds.py operate on.
+
+The real scoring path works directly on the provided CSV schema (flat
+dict / DataFrame row) -- see engine/real_ml_pipeline.py and
+engine/real_rules_engine.py -- so there is no per-patient record class
+here beyond `Vitals`.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
-import datetime
 
 
 class AgeBand(str, Enum):
@@ -45,26 +50,3 @@ class Vitals:
         core = [self.heart_rate, self.resp_rate, self.systolic_bp, self.spo2, self.temp_c]
         recorded = sum(1 for v in core if v is not None)
         return recorded / len(core)
-
-
-@dataclass
-class PatientRecord:
-    patient_id: str
-    age_years: float
-    sex: str
-    chief_complaint: str
-    vitals: Vitals
-    arrival_time: datetime.datetime
-    has_prior_history: bool = False               # returning patient with EHR record on file
-    known_conditions: list = field(default_factory=list)   # e.g. ["diabetes", "COPD"]
-    self_reported_pain: Optional[int] = None       # patient's own 0-10 rating, may under-report
-    observed_distress: Optional[str] = None        # nurse's free-text observation, e.g. "diaphoretic, guarding abdomen"
-    red_flag_notes: Optional[str] = None            # anything the nurse explicitly flags
-
-    @property
-    def age_band(self) -> AgeBand:
-        return AgeBand.from_age(self.age_years)
-
-    @property
-    def is_zero_history(self) -> bool:
-        return not self.has_prior_history and not self.known_conditions

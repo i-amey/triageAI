@@ -1,0 +1,143 @@
+# PatientTriage.ai theme.
+#
+# One rule governs colour in this app: the five triage hues mean acuity and
+# nothing else. They follow the standard Manchester/START triage tag code that
+# ED staff already read off a board without thinking --
+#
+#   ESI 1  Resuscitation   RED
+#   ESI 2  Emergent        ORANGE
+#   ESI 3  Urgent          YELLOW
+#   ESI 4  Less urgent     GREEN
+#   ESI 5  Non-urgent      BLUE
+#
+# Everything that is *not* an acuity statement -- primary buttons, the
+# deterministic-floor marker, "decision recorded", replay status -- uses violet
+# (system / mechanism) or gray (neutral), so a splash of red on this page always
+# means a sick patient and never means "this is a button".
+#
+# Badge backgrounds are the saturated tag colour itself rather than a pale tint,
+# so an ESI badge reads like a physical triage tag at a glance; the paired text
+# colours are all >= 4.5:1 (WCAG AA) against their fill.
+
+[theme]
+base = "light"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+baseFontSize = 15
+codeFontSize = "0.85rem"
+headingFontSizes = ["30px", "23px", "19px", "16px", "14px", "13px"]
+headingFontWeights = [700, 700, 600, 600, 600, 600]
+linkUnderline = false
+baseRadius = "8px"
+buttonRadius = "8px"
+showWidgetBorder = true
+showSidebarBorder = true
+
+[theme.light]
+primaryColor = "#6C3BF5"           # violet: "the system acted", never an acuity
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F1F5FB"
+textColor = "#0E1420"
+linkColor = "#6C3BF5"
+borderColor = "#D8E0EC"
+codeTextColor = "#4B2ECC"
+codeBackgroundColor = "#F1F5FB"
+dataframeBorderColor = "#D8E0EC"
+dataframeHeaderBackgroundColor = "#EAF0F8"
+
+# --- the triage tag code -------------------------------------------------
+redColor = "#E8102F"
+redBackgroundColor = "#E8102F"
+redTextColor = "#FFFFFF"
+
+orangeColor = "#D65E00"
+orangeBackgroundColor = "#FF7A00"
+orangeTextColor = "#2B1500"
+
+yellowColor = "#A57C00"
+yellowBackgroundColor = "#FFD500"
+yellowTextColor = "#332A00"
+
+greenColor = "#00893A"
+greenBackgroundColor = "#00B140"
+greenTextColor = "#052B12"
+
+blueColor = "#0072CE"
+blueBackgroundColor = "#0072CE"
+blueTextColor = "#FFFFFF"
+
+# --- non-acuity accents --------------------------------------------------
+violetColor = "#6C3BF5"
+violetBackgroundColor = "#6C3BF5"
+violetTextColor = "#FFFFFF"
+
+grayColor = "#4B5563"
+grayBackgroundColor = "#E3E8F0"
+grayTextColor = "#2A3341"
+
+# ESI 1 -> 5, in order, so any chart that falls back to the categorical
+# palette still lands on the triage code.
+chartCategoricalColors = ["#E8102F", "#FF7A00", "#FFD500", "#00B140", "#0072CE", "#6C3BF5", "#4B5563"]
+chartSequentialColors = ["#F4F8FE", "#DCE8FA", "#BBD4F4", "#93BAEC", "#679CE2", "#3F7DD6", "#2361BF", "#12489C", "#0A3277", "#061F4F"]
+
+[theme.light.sidebar]
+backgroundColor = "#F5F8FD"
+secondaryBackgroundColor = "#E6EDF8"
+codeBackgroundColor = "#E6EDF8"
+textColor = "#0E1420"
+borderColor = "#D8E0EC"
+primaryColor = "#6C3BF5"
+
+[theme.dark]
+primaryColor = "#A98BFF"
+backgroundColor = "#0E1420"
+secondaryBackgroundColor = "#18202E"
+textColor = "#E8EEF7"
+linkColor = "#A98BFF"
+borderColor = "#2A3547"
+codeTextColor = "#C3AEFF"
+codeBackgroundColor = "#18202E"
+dataframeBorderColor = "#2A3547"
+dataframeHeaderBackgroundColor = "#1D2635"
+
+# Same tag code, lifted for a dark ground -- hue is preserved so the mapping
+# a clinician learned in light mode still holds.
+redColor = "#FF5A6E"
+redBackgroundColor = "#E8102F"
+redTextColor = "#FFFFFF"
+
+orangeColor = "#FFA33D"
+orangeBackgroundColor = "#FF7A00"
+orangeTextColor = "#2B1500"
+
+yellowColor = "#FFE14D"
+yellowBackgroundColor = "#FFD500"
+yellowTextColor = "#332A00"
+
+greenColor = "#3DDC84"
+greenBackgroundColor = "#00B140"
+greenTextColor = "#052B12"
+
+blueColor = "#5AB0FF"
+blueBackgroundColor = "#0072CE"
+blueTextColor = "#FFFFFF"
+
+violetColor = "#A98BFF"
+violetBackgroundColor = "#6C3BF5"
+violetTextColor = "#FFFFFF"
+
+grayColor = "#9AA6B8"
+grayBackgroundColor = "#2A3547"
+grayTextColor = "#DCE4F0"
+
+chartCategoricalColors = ["#FF5A6E", "#FFA33D", "#FFE14D", "#3DDC84", "#5AB0FF", "#A98BFF", "#9AA6B8"]
+chartSequentialColors = ["#0A1626", "#0F2137", "#152D4B", "#1B3A61", "#23497A", "#2D5A96", "#3A6DB4", "#4A83D2", "#5D9BEC", "#7CB6FF"]
+
+[theme.dark.sidebar]
+backgroundColor = "#0A0F18"
+secondaryBackgroundColor = "#18202E"
+codeBackgroundColor = "#18202E"
+textColor = "#E8EEF7"
+borderColor = "#2A3547"
+primaryColor = "#A98BFF"

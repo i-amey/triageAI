@@ -7,8 +7,8 @@ patient. Scores everyone with the real trained model + conformal
 prediction, then runs the aging-enhanced queue under constrained capacity
 (simulating a small ED suddenly absorbing a crash).
 
-The deterministic safety floor is engine/real_rules_engine.py -- the full
-Part 1 rules_engine.py red-flag logic adapted to the real CSV schema
+The deterministic safety floor is engine/real_rules_engine.py -- red-flag
+logic on the real CSV schema
 (GCS<=8 -> ESI 1, anticoagulant-proxy Hx + head-strike mechanism -> ESI 2,
 age-stratified vitals, life-threat / emergent patterns in the nurse note
 via pyConTextNLP). Every patient's final acuity is

@@ -23,29 +23,12 @@ def _append(entry: dict):
         f.write(json.dumps(entry) + "\n")
 
 
-def record_recommendation(hybrid_result: dict) -> dict:
-    """Log a Part 1 (synthetic-path) hybrid_score() recommendation."""
-    entry = {
-        "event": "recommendation",
-        "timestamp": _now_iso(),
-        "patient_id": hybrid_result["patient_id"],
-        "final_acuity": hybrid_result["final_acuity"],
-        "confidence": hybrid_result["confidence"],
-        "rules_acuity": hybrid_result["rules_acuity"],
-        "ml_acuity": hybrid_result["ml_acuity"],
-        "escalated_for_uncertainty": hybrid_result["escalated_for_uncertainty"],
-        "requires_senior_review": hybrid_result["requires_senior_review"],
-    }
-    _append(entry)
-    return entry
-
-
 def record_real_recommendation(patient_id: str, result: dict):
-    """Log a real-data score (engine.real_scorer.score_real_patient output).
-    The real path replaces the single confidence float with a conformal
-    prediction set + tier, so the record shape differs from
-    record_recommendation() -- the log is append-only JSON-lines, so both
-    shapes coexist and each line is self-describing via its `event` field."""
+    """Log a score from engine.real_scorer.score_real_patient(). Uncertainty
+    is recorded as the conformal prediction set + its tier rather than a
+    single confidence float. The log is append-only JSON-lines and every
+    line is self-describing via its `event` field, so record shapes can
+    differ between event types without breaking readers."""
     entry = {
         "event": "real_recommendation",
         "timestamp": _now_iso(),

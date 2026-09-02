@@ -18,7 +18,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from engine.real_scorer import score_real_patient, load_artifacts
 from engine.bus_accident_scenario import BUS_ACCIDENT_PATIENTS, _t
-from engine.queue_surge import simulate_queue, summarize
+from engine.queue_surge import (simulate_queue, summarize,
+                                simulate_deterioration_trigger, SAFE_WAIT_MINUTES)
 from engine import audit
 
 ESI_LABEL = {1: "Resuscitation", 2: "Emergent", 3: "Urgent", 4: "Less urgent", 5: "Non-urgent"}
@@ -111,6 +112,18 @@ def main():
         )
     print(f"  BUS03 (anticoag + head bump): ml ESI {bus['BUS03']['ml_point_acuity']} -> "
           f"final ESI {bus['BUS03']['final_acuity']} via the rules floor")
+
+    # re-assessment trigger #2: a repeat vitals check partway through the wait
+    # comes back worse than intake -- the patient is automatically re-scored.
+    det_id = "BUS05"
+    det = next(p for p in BUS_ACCIDENT_PATIENTS if p["patient_id"] == det_id)
+    print(f"\n  deterioration re-assessment trigger ({det_id}: {det['note']}):")
+    print(f"    at intake:           ESI {bus[det_id]['final_acuity']} "
+          f"(HR {det['heart_rate']}, SBP {det['systolic_bp']}, temp {det['temperature_c']})")
+    redone = simulate_deterioration_trigger(det, bus[det_id])
+    print(f"    after repeat vitals: ESI {redone['final_acuity']} "
+          f"-- safe-wait ceiling drops {SAFE_WAIT_MINUTES[bus[det_id]['final_acuity']]}min "
+          f"-> {SAFE_WAIT_MINUTES[redone['final_acuity']]}min, re-assessment logged to the audit trail")
 
     section("3. CLINICIAN OVERRIDE + AUDIT TRAIL")
     d5 = scored["D5"]

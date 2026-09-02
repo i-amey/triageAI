@@ -1,9 +1,7 @@
 """
-Real-data version of cost_threshold.py -- derives the cost-minimizing
-high-acuity decision threshold on the actual provided 80k-encounter
-dataset, making the finding recorded in README.md reproducible (the
-original real-data comparison was an ad-hoc run that never landed as a
-script).
+Derives the cost-minimizing high-acuity decision threshold on the
+provided 80k-encounter dataset, making the finding recorded in README.md
+reproducible.
 
 Binary reduction: is_high_acuity = (triage_acuity <= 2). Uses the SAME
 canonical seed-42 stratified 60/20/20 split as train_and_persist.py and
@@ -31,8 +29,8 @@ from data.real_data_loader import load_joined, three_way_split
 from engine.real_ml_pipeline import build_features
 from engine.modeling import elkan_threshold, tune_threshold_prefit, report_threshold_costs
 
-# same placeholder clinical cost ratio as the synthetic script -- to be
-# replaced with a real hospital's stated risk tolerance before deployment
+# placeholder clinical cost ratio -- to be replaced with a real
+# hospital's stated risk tolerance before deployment
 COST_FALSE_NEGATIVE = 10.0   # missed a truly high-acuity patient (undertriage)
 COST_FALSE_POSITIVE = 1.0    # over-flagged a truly low-acuity patient (overtriage)
 

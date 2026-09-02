@@ -1,14 +1,13 @@
 """
 Shared model-construction and cost-sensitive decision helpers.
 
-Single home for logic that was first validated standalone on the synthetic
-corpus (monotonic_check.py, cost_threshold.py) and later needed again by
-the real-data pipeline: building a HistGradientBoostingClassifier
+Single home for logic needed both by the standalone validators
+(monotonic_check.py, cost_threshold_real.py) and by the real-data
+training pipeline: building a HistGradientBoostingClassifier
 monotonic-constraint vector from a feature list + direction map, and
 deriving a cost-minimizing binary decision threshold (Elkan's closed form,
-cross-checked against scikit-learn's TunedThresholdClassifierCV). Both the
-standalone synthetic scripts AND the real-data path import from here --
-one implementation, one place to change.
+cross-checked against scikit-learn's TunedThresholdClassifierCV). Every
+caller imports from here -- one implementation, one place to change.
 """
 
 from sklearn.metrics import make_scorer, confusion_matrix

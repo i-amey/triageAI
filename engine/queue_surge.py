@@ -10,6 +10,7 @@ for their level, or a repeat vital sign comes back worse than intake.
 
 import heapq
 import copy
+import itertools
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,7 +43,7 @@ def _effective_priority(acuity: int, arrival_min: float, now: float, is_uncertai
     return acuity - aging - uncertainty
 
 
-def simulate_queue(records, hybrid_results, capacity=10, time_compression=1.0, uncertain_patients=None):
+def simulate_queue(records, scored_results, capacity=10, time_compression=1.0, uncertain_patients=None):
     """time_compression < 1 compresses arrival spacing to simulate higher volume
     over the same window (e.g. 1/3 for 3x surge). uncertain_patients is an
     optional set of patient_ids whose conformal prediction set was wide or
@@ -54,11 +55,18 @@ def simulate_queue(records, hybrid_results, capacity=10, time_compression=1.0, u
         ((r.arrival_time - base).total_seconds() / 60.0 * time_compression, r.patient_id)
         for r in records
     )
-    acuity_map = {pid: hybrid_results[pid]["final_acuity"] for pid in hybrid_results}
+    acuity_map = {pid: scored_results[pid]["final_acuity"] for pid in scored_results}
 
+    # Events are (time, seq, pid). pid None = a service completion: a bay just
+    # freed, so re-try admission at that moment. Without completion events a
+    # bay freeing between arrivals sat idle until the next arrival, which
+    # systematically overstated waits (the flaw simulation/ed_shift_simulation.py
+    # documented and worked around; fixed here 2026-09-02). seq keeps heap
+    # ordering total without ever comparing pids.
+    _seq = itertools.count()
     events = []
     for t, pid in arrivals:
-        heapq.heappush(events, (t, 0, pid))
+        heapq.heappush(events, (t, next(_seq), pid))
 
     server_free_at = [0.0] * capacity
     waiting = []  # (acuity, arrival_time_min, patient_id)
@@ -76,6 +84,7 @@ def simulate_queue(records, hybrid_results, capacity=10, time_compression=1.0, u
             wait_time = now - arr_t
             svc = SERVICE_MINUTES[acuity]
             server_free_at[free_idx] = now + svc
+            heapq.heappush(events, (now + svc, next(_seq), None))  # bay frees -> re-admit
             admit_log[pid] = {
                 "admit_time_min": round(now, 1),
                 "wait_time_min": round(wait_time, 1),
@@ -87,14 +96,15 @@ def simulate_queue(records, hybrid_results, capacity=10, time_compression=1.0, u
 
     while events:
         t, _, pid = heapq.heappop(events)
-        waiting.append((acuity_map[pid], t, pid))
+        if pid is not None:
+            waiting.append((acuity_map[pid], t, pid))
         try_admit(t)
 
-    while waiting:
+    while waiting:  # safety valve -- completion events should have drained it
         next_free_time = min(server_free_at)
         before = len(waiting)
         try_admit(next_free_time)
-        if len(waiting) == before:  # shouldn't happen with capacity >= 1, safety valve
+        if len(waiting) == before:  # shouldn't happen with capacity >= 1
             break
 
     return admit_log
@@ -110,76 +120,74 @@ def summarize(admit_log, label):
     return breaches
 
 
-def simulate_deterioration_trigger(patient, original_result):
-    """Simulate a repeat vitals check partway through the wait showing worsening,
-    and demonstrate the automatic re-assessment this triggers.
+def simulate_deterioration_trigger(patient: dict, original_result: dict) -> dict:
+    """Simulate a repeat vitals check partway through the wait showing
+    worsening, and demonstrate the automatic re-assessment it triggers.
 
-    hybrid_score is imported lazily: it is only needed by this synthetic-path
-    demo and __main__, so the live dashboard path (app.py -> simulate_queue)
-    never pulls in the synthetic scorer chain."""
-    from data.legacy_synthetic.hybrid_scorer import hybrid_score
+    `patient` is a real-schema encounter dict -- the same shape
+    score_real_patient() consumes. That import is function-local so the
+    dashboard's queue path (app.py -> simulate_queue) never loads the model
+    artifacts just to project wait times."""
+    from engine.real_scorer import score_real_patient
 
     worsened = copy.deepcopy(patient)
-    # simulate a repeat check ~20 min into the wait: tachycardic, hypotensive drift, fever climbing
-    worsened.vitals.heart_rate = (worsened.vitals.heart_rate or 90) + 28
-    worsened.vitals.systolic_bp = max(80, (worsened.vitals.systolic_bp or 120) - 22)
-    worsened.vitals.temp_c = (worsened.vitals.temp_c or 37.0) + 1.1
-    worsened.observed_distress = (worsened.observed_distress or "") + "; repeat check: more uncomfortable, skin cooler"
+    # repeat check ~20 min into the wait: tachycardic, hypotensive drift, fever
+    # climbing. The SBP drop is -30 (was -22, retuned 2026-09-02): the round-2
+    # floor retune removed the merely-abnormal accumulation rung this recipe
+    # used to cross, so the scripted deterioration now does what real
+    # deterioration does -- crosses a CRITICAL threshold (SBP < 90).
+    worsened["heart_rate"] = (worsened.get("heart_rate") or 90) + 28
+    worsened["systolic_bp"] = max(80, (worsened.get("systolic_bp") or 120) - 30)
+    worsened["temperature_c"] = (worsened.get("temperature_c") or 37.0) + 1.1
+    worsened["note"] = (worsened.get("note") or "") + "; repeat check: more uncomfortable, skin cooler"
 
-    new_result = hybrid_score(worsened)
+    new_result = score_real_patient(
+        worsened, note=worsened["note"], has_history=worsened.get("has_history")
+    )
     if new_result["final_acuity"] < original_result["final_acuity"]:
         detail = (
-            f"repeat vitals at ~20min: HR {patient.vitals.heart_rate}->{worsened.vitals.heart_rate}, "
-            f"SBP {patient.vitals.systolic_bp}->{worsened.vitals.systolic_bp}, "
-            f"temp {patient.vitals.temp_c}->{worsened.vitals.temp_c}"
+            f"repeat vitals at ~20min: HR {patient.get('heart_rate')}->{worsened['heart_rate']}, "
+            f"SBP {patient.get('systolic_bp')}->{worsened['systolic_bp']}, "
+            f"temp {patient.get('temperature_c')}->{worsened['temperature_c']}"
         )
         audit.record_reassessment_trigger(
-            patient.patient_id, "vitals_worsened", detail,
+            patient["patient_id"], "vitals_worsened", detail,
             original_result["final_acuity"], new_result["final_acuity"],
         )
     return new_result
 
 
 if __name__ == "__main__":
-    from data.synthetic_patients import load_patients
-    from data.legacy_synthetic.hybrid_scorer import hybrid_score
+    # Queue mechanics only -- aging, capacity and the surge comparison are
+    # independent of how a patient was scored, so this self-test needs no
+    # patient data at all: just arrival times and an acuity per id.
+    import datetime
 
-    audit.reset_log()
-    records, meta = load_patients()
-    hybrid_results = {}
-    for p in records:
-        r = hybrid_score(p)
-        hybrid_results[p.patient_id] = r
-        audit.record_recommendation(r)
+    base = datetime.datetime(2026, 8, 28, 8, 0, 0)
 
-    normal_log = simulate_queue(records, hybrid_results, capacity=10, time_compression=1.0)
-    normal_breaches = summarize(normal_log, "Normal shift (18 patients / ~51 min window, 10 bays)")
+    class _Rec:
+        def __init__(self, pid, minute):
+            self.patient_id, self.arrival_time = pid, base + datetime.timedelta(minutes=minute)
 
-    for pid in normal_breaches:
-        r = hybrid_results[pid]
-        audit.record_reassessment_trigger(
-            pid, "wait_time_exceeded",
-            f"waited {normal_log[pid]['wait_time_min']}min, ceiling {normal_log[pid]['safe_wait_ceiling_min']}min for ESI{normal_log[pid]['acuity']}",
-            r["final_acuity"], r["final_acuity"],
-        )
+    acuities = [3, 1, 4, 3, 2, 5, 3, 4, 2, 3, 5, 4, 3, 2, 4, 3, 5, 1]
+    records = [_Rec(f"Q{i+1:02d}", i * 3) for i in range(len(acuities))]
+    results = {r.patient_id: {"final_acuity": a} for r, a in zip(records, acuities)}
 
-    surge_log = simulate_queue(records, hybrid_results, capacity=10, time_compression=1.0 / 3.0)
-    surge_breaches = summarize(surge_log, "3x SURGE (same 18 patients compressed into ~17 min window, same 10 bays)")
+    BAYS = 3
+    normal = simulate_queue(records, results, capacity=BAYS, time_compression=1.0)
+    summarize(normal, f"Normal shift ({len(records)} arrivals over ~51 min, {BAYS} bays)")
 
-    for pid in surge_breaches:
-        r = hybrid_results[pid]
-        audit.record_reassessment_trigger(
-            pid, "wait_time_exceeded",
-            f"waited {surge_log[pid]['wait_time_min']}min, ceiling {surge_log[pid]['safe_wait_ceiling_min']}min for ESI{surge_log[pid]['acuity']}",
-            r["final_acuity"], r["final_acuity"],
-        )
+    surge = simulate_queue(records, results, capacity=BAYS, time_compression=1.0 / 3.0)
+    summarize(surge, f"3x SURGE (same {len(records)} arrivals compressed into ~17 min, same {BAYS} bays)")
 
-    # deterioration-triggered re-assessment demo on P04 (zero-history abdominal pain, ESI3)
-    p04 = next(p for p in records if p.patient_id == "P04")
-    print("\n-- Deterioration re-assessment trigger demo (P04) --")
-    print(f"  original: ESI{hybrid_results['P04']['final_acuity']} (confidence {hybrid_results['P04']['confidence']})")
-    new_result = simulate_deterioration_trigger(p04, hybrid_results["P04"])
-    print(f"  after repeat vitals: ESI{new_result['final_acuity']} (confidence {new_result['confidence']})")
-    print(f"  rules reasons: {new_result['rules_reasons'][-1]}")
-
-    print(f"\naudit log entries written: {len(audit.read_audit_trail())} -> {audit.LOG_PATH}")
+    # one low-acuity patient whose conformal set came back wide/empty: the
+    # bonus lets them overtake same-tier peers without changing their label
+    uncertain = {"Q11"}
+    bumped = simulate_queue(records, results, capacity=BAYS, time_compression=1.0 / 3.0,
+                            uncertain_patients=uncertain)
+    print("")
+    print(f"uncertainty queue bonus applied to {sorted(uncertain)} (all three below are ESI 5):")
+    for pid in ["Q06", "Q11", "Q17"]:
+        flag = "  <- uncertain" if pid in uncertain else ""
+        print(f"  {pid}: wait {surge[pid]['wait_time_min']:6.1f}min -> {bumped[pid]['wait_time_min']:6.1f}min "
+              f"(charted ESI unchanged at {bumped[pid]['acuity']}){flag}")

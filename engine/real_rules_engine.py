@@ -1,10 +1,10 @@
 """
 Deterministic safety net for the REAL-schema scoring path.
 
-Adapts the Part 1 engine/rules_engine.py red-flag logic to operate on the
-real dataset's column names (age, gcs_total, mental_status_triage, hx_*
-flags, heart_rate, ...) instead of the synthetic PatientRecord / AVPU
-schema. This is the safety BOUNDARY (Dataset Description Section 26): the
+Operates on the real dataset's column names (age, gcs_total,
+mental_status_triage, hx_* flags, heart_rate, ...), taking its shared
+red-flag text patterns from engine/rules_engine.py and its assertion-aware
+symptom detection from engine/nlp_assertion.py. This is the safety BOUNDARY (Dataset Description Section 26): the
 ML model estimates risk, but this deterministic layer can only ever push
 acuity MORE urgent -- never less.
 
@@ -12,8 +12,7 @@ Motivated concretely by the BUS03 finding: an anticoagulated elderly
 patient with a minor head injury and reassuring vitals that the
 84%-accurate ML model alone under-triaged to ESI-4. Step 4c below (Hx of
 coagulopathy / atrial fibrillation + a head-strike mechanism in the note
--> at least ESI 2, regardless of vitals) is the fix, ported straight from
-Part 1's rules_engine.py.
+-> at least ESI 2, regardless of vitals) is the fix.
 
 Free-text handling: the training corpus's chief_complaint_raw is templated
 (~5000 short strings) -- addendum Section 2 says the pyConTextNLP pipeline
@@ -53,22 +52,35 @@ _NOTE_LIFE_THREAT_EXTRA = [
 
 GCS_HARD_FLOOR = 8  # GCS <= 8 -> ESI 1, the floor validated in bus_accident_scenario.py
 
+# Step 4 threshold -- how many ABNORMAL (not critical) vitals it takes to pull a
+# patient off the ESI-5 baseline. Retuned twice on 2026-09-02: the ESI-3 rung
+# went `>= 1` (fired on 56.5% of test.csv) -> `>= 2` (26.9%), then the round-2
+# binding diagnostic showed both remaining accumulation rungs were almost pure
+# over-triage where they outranked the ML (>=2 -> ESI 3: 9 bindings, 0 helpful;
+# >=3 -> ESI 2: 73 bindings, 3 helpful). One rung remains: merely-abnormal
+# accumulation may pull to ESI 3, never past the ML by two classes -- genuinely
+# dangerous vitals are the CRITICAL rungs' job (Step 1), which are untouched.
+ABNORMAL_VITALS_FOR_ESI3 = 3
+
 # Hx flags that proxy for anticoagulation -- afib patients are almost always
 # anticoagulated, and coagulopathy speaks for itself. Combined with a
 # head-strike mechanism, early vitals will not reveal the intracranial
-# bleed risk (the BUS03 / Part 1 P07 failure mode).
+# bleed risk (the BUS03 failure mode).
 ANTICOAGULANT_HX = ("hx_coagulopathy", "hx_atrial_fibrillation")
 
-# high-risk chronic Hx -- tightens the margin by one level (mirrors Part 1's
-# KNOWN_HIGH_RISK_CONDITIONS, mapped to the real hx_* columns)
-HIGH_RISK_HX = (
-    "hx_coronary_artery_disease", "hx_heart_failure", "hx_ckd", "hx_copd",
-    "hx_stroke_prior", "hx_atrial_fibrillation", "hx_malignancy",
-    "hx_immunosuppressed", "hx_liver_disease", "hx_peripheral_vascular_disease",
-)
+# Step 5 (high-risk chronic Hx tightening) was REMOVED on 2026-09-02 (round-2
+# retune). Even after the first retune added an acute-finding guard, the
+# binding diagnostic on the labelled split showed 276 rows where it set the
+# floor below the ML point, 257 of them over-triage. The ML model already
+# receives every hx_* flag plus num_comorbidities under a +1 monotonic
+# constraint, so chronic burden is priced by the layer built to weigh it; a
+# deterministic double-count on top of that was the floor's single largest
+# residual over-firing source. The targeted chronic-Hx catch with demonstrated
+# value -- anticoagulant-proxy Hx + head strike (BUS03) -- lives in Step 4c
+# and is untouched.
 
-# head-strike / significant-mechanism patterns for the note field -- Part 1's
-# set plus phrasings a nurse would actually type at real intake
+# head-strike / significant-mechanism patterns for the note field -- the
+# shared set plus phrasings a nurse would actually type at real intake
 REAL_HEAD_STRIKE_PATTERNS = HEAD_STRIKE_PATTERNS + [
     r"head bump", r"head injury", r"struck.{0,10}head", r"blow to the head",
     r"\bfell\b", r"\bfall\b", r"\bmvc\b", r"\bmva\b", r"ejected", r"rollover",
@@ -178,11 +190,9 @@ def real_rules_acuity(row, note: str = "") -> dict:
             acuity = 2
             reasons.append(f"emergent symptom(s) in note {sorted(present & _EMERGENT_SYMPTOMS)} -> at least ESI 2")
 
-        # Step 4: abnormal-vitals accumulation
-        if acuity > 3 and abnormal >= 3:
-            acuity = 2
-            reasons.append(f"{abnormal} abnormal vitals accumulate -> ESI 2")
-        elif acuity > 3 and abnormal >= 1:
+        # Step 4: abnormal-vitals accumulation -- at most ESI 3 (see the
+        # ABNORMAL_VITALS_FOR_ESI3 note above)
+        if acuity > 3 and abnormal >= ABNORMAL_VITALS_FOR_ESI3:
             acuity = 3
             reasons.append(f"{abnormal} abnormal vital(s) -> at least ESI 3")
 
@@ -203,18 +213,17 @@ def real_rules_acuity(row, note: str = "") -> dict:
                 f"escalated ESI {old} to ESI 2 (intracranial bleed risk not visible in vitals)"
             )
 
-        # Step 5: high-risk chronic Hx tightens the margin by one
-        hr_hits = [k for k in HIGH_RISK_HX if g(k, 0)]
-        if hr_hits and acuity >= 3:
-            old = acuity
-            acuity = max(1, acuity - 1)
-            if acuity != old:
-                reasons.append(f"high-risk chronic Hx {hr_hits} -> tightened ESI {old} to ESI {acuity}")
+        # (Step 5, the chronic-Hx tightening, was removed in the round-2
+        # retune -- see the block comment where HIGH_RISK_HX used to live.)
 
-        # Step 6: low self-reported pain contradicted by a concerning note
+        # Step 6: low self-reported pain contradicted by OBSERVED physical
+        # distress in the note. "anxious" was removed 2026-09-02 (the BUS09
+        # finding): anxiety is an emotional state, not a physical sign that
+        # contradicts a low pain score, and it caused mild over-triage of
+        # uninjured-but-shaken patients.
         if pain is not None and pain <= 3 and note and acuity >= 3:
             if _text_matches(
-                [r"winc", r"guard", r"rigid", r"diaphoretic", r"\bpale\b", r"anxious",
+                [r"winc", r"guard", r"rigid", r"diaphoretic", r"\bpale\b",
                  r"slurred", r"confus", r"distress"],
                 note,
             ):
